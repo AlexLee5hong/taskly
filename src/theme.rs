@@ -134,6 +134,54 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
     }
 }
 
+/// 优先级对应的旗子颜色：无 / 低 / 中 / 高
+pub(super) const FLAG_COLORS: [Color32; 4] = [
+    Color32::from_gray(127),
+    BLUE,
+    Color32::from_rgb(241, 179, 63),
+    RED,
+];
+
+/// 一排单选的彩色小旗子（无 / 低 / 中 / 高），选中的旗子带背景高亮。
+/// 返回被点击的优先级索引，未点击时返回 None。
+pub(super) fn priority_flags(ui: &mut Ui, priority: usize) -> Option<usize> {
+    let hint = ["无优先级", "低优先级", "中优先级", "高优先级"];
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.;
+        for (i, color) in FLAG_COLORS.iter().enumerate() {
+            let (r, res) = ui.allocate_exact_size(vec2(28., 22.), Sense::click());
+            let p = ui.painter();
+            if priority == i {
+                p.rect_filled(r, 4., ACTIVE);
+            } else if res.hovered() {
+                p.rect_filled(r, 4., HOVER);
+            }
+            let c = r.center();
+            let s = Stroke::new(1.4_f32, *color);
+            p.line_segment([c + vec2(-6., -6.), c + vec2(-6., 6.)], s);
+            p.add(Shape::convex_polygon(
+                vec![
+                    c + vec2(-6., -6.),
+                    c + vec2(5., -6.),
+                    c + vec2(5., 1.),
+                    c + vec2(-6., 1.),
+                ],
+                if i == 0 { Color32::TRANSPARENT } else { *color },
+                s,
+            ));
+            if res
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(hint[i])
+                .clicked()
+            {
+                picked = Some(i);
+            }
+        }
+    });
+    picked
+}
+
 pub(super) fn magnifier(p: &Painter, c: Pos2, color: Color32) {
     p.circle_stroke(c + vec2(-1., -1.), 5.2, Stroke::new(1.4_f32, color));
     p.line_segment(

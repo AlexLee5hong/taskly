@@ -66,7 +66,12 @@ impl App {
                         ui.selectable_value(&mut t.list, l.clone(), l);
                     }
                 });
-            ComboBox::from_id_salt("priority").show_index(ui, &mut t.priority, 4, |i| PRIORITY[i]);
+            ui.separator();
+            ui.label(RichText::new("优先级").small().color(DIM));
+            if let Some(p) = priority_flags(ui, t.priority) {
+                t.priority = p;
+            }
+            ui.label(RichText::new(PRIORITY[t.priority]).small().color(DIM));
         });
         ui.add(
             TextEdit::singleline(&mut t.tags)

@@ -134,32 +134,10 @@ impl App {
                 });
             });
             ui.label(RichText::new("优先级").small().color(DIM));
-            ui.horizontal(|ui| {
-                for (i, color) in [(3, RED), (2, Color32::GOLD), (1, BLUE), (0, DIM)] {
-                    let (r, res) = ui.allocate_exact_size(vec2(40., 24.), Sense::click());
-                    let p = ui.painter();
-                    if t.priority == i || res.hovered() {
-                        p.rect_filled(r, 4., ACTIVE);
-                    }
-                    let c = r.center();
-                    let s = Stroke::new(1.4_f32, color);
-                    p.line_segment([c + vec2(-5., -6.), c + vec2(-5., 7.)], s);
-                    p.add(Shape::convex_polygon(
-                        vec![
-                            c + vec2(-5., -6.),
-                            c + vec2(6., -6.),
-                            c + vec2(6., 1.),
-                            c + vec2(-5., 1.),
-                        ],
-                        if i == 0 { Color32::TRANSPARENT } else { color },
-                        s,
-                    ));
-                    if res.on_hover_text(PRIORITY[i]).clicked() {
-                        self.data.edit(id).priority = i;
-                        ui.close_menu();
-                    }
-                }
-            });
+            if let Some(p) = priority_flags(ui, t.priority) {
+                self.data.edit(id).priority = p;
+                ui.close_menu();
+            }
             ui.separator();
             ui.add_enabled_ui(self.data.depth(id) < 5, |ui| {
                 ui.menu_button("＋  添加子任务", |ui| {

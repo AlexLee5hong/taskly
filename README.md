@@ -1,0 +1,205 @@
+# Taskly
+
+一个用 Rust + eframe/egui 写的本地桌面任务管理应用：收集箱、清单、标签、日历、四象限、重复任务和 Windows 原生桌面提醒，数据只存在本机。
+
+A local-first desktop task manager built with Rust and eframe/egui — inbox, lists, tags, calendar, Eisenhower matrix, recurring tasks and native Windows reminders. All data stays on your machine.
+
+**[中文](#中文) · [English](#english)**
+
+---
+
+## 中文
+
+### 特性
+
+- **三栏布局**：44px 图标栏 + 视图导航 + 任务列表 + 详情面板，炭黑深色主题。
+- **智能视图**：收集箱、今天、最近七天、全部待办、已完成、已放弃、笔记，外加自定义清单和标签导航，全部带实时计数。
+- **日历**：月 / 周 / 日三种视图，任务条目可直接**拖拽改期**（保留原时间跨度与时分）。
+- **四象限**：按「重要 × 紧急」自动归类，支持置顶与隐藏已完成。
+- **任务编辑**：标题、图文描述（支持粘贴截图 `Ctrl+V`、链接可点击）、便签、多级子任务（最多 5 层）、4 级优先级彩色旗子、标签、所属清单。
+- **时间与提醒**：开始 / 截止时间、全天任务、提前 0～1440 分钟提醒、持续提醒、稍后提醒（Snooze）。
+- **重复规则 12 档**：不重复、每天、工作日、每周、每月、每年、工作日（含调休）、休息日（含节假日）、农历每月、农历每年、艾宾浩斯记忆法、自定义间隔；结束条件支持「永不 / 按日期 / 按次数」。完成任务后自动生成下一期并重置提醒状态。
+- **Windows 原生提醒**：独立线程 + 屏幕右下角置顶窗口，不依赖主窗口是否重绘，可「查看 / 延后 / 确认」。
+- **全局搜索**（`Ctrl+K` / `Ctrl+F`）：按「全部 / 待办 / 完成 / 归档」过滤，结果按任务 / 笔记 / 清单 / 标签分组，支持 `↑` `↓` 选择、`Enter` 打开、`Esc` 关闭，命中词高亮。
+- **右键菜单**：日期、优先级、添加 / 关联子任务、移动到清单、标签、专注计时、复制任务链接（`taskly://task/ID`）、置顶、转为便签 / 笔记、放弃、删除。
+- **本地优先**：单文件 JSON 存储 + 文件锁保证单实例，写入走「临时文件 + 原子重命名」，强杀进程也不丢数据。
+- **低占用**：release 配置 `opt-level="z"` + LTO + `strip`，可执行文件约 4.4 MB；字体用 mmap 零拷贝共享，截图纹理按帧回收，空闲内存约 96 MB（其中约 80 MB 是 OpenGL 驱动本身）。
+
+### 截图
+
+> 暂未附截图，欢迎补充到 `docs/` 目录。
+
+### 快速开始
+
+**环境要求**
+
+- Windows 10 / 11（x64）——原生提醒、截图粘贴钩子依赖 Win32 API，其他平台可编译但未验证。
+- Rust 工具链（edition 2021，建议 1.80+）。
+
+```bash
+git clone https://github.com/AlexLee5hong/taskly.git
+cd taskly
+cargo run --release
+```
+
+构建产物：`target/release/taskly.exe`。
+
+> 本机若使用 `stable-x86_64-pc-windows-gnu` 工具链，请确认 `cargo` 在 `PATH` 中：
+> `export PATH="$HOME/.cargo/bin:$PATH"`。
+
+### 数据存储
+
+| 项目 | 位置 |
+| --- | --- |
+| 数据文件 | `%LOCALAPPDATA%\Taskly\taskly.json` |
+| 单实例锁 | `%LOCALAPPDATA%\Taskly\taskly.lock` |
+
+- 备份：退出应用后复制 `taskly.json` 即可。
+- 格式：UTF-8 JSON（`Data { seq, lists, tasks }`），字段做了 `#[serde(default)]` 兼容，旧数据可直接读取。
+- 同时只允许运行一个实例（文件锁），避免并发写坏数据。
+
+### 快捷键
+
+| 快捷键 | 作用 |
+| --- | --- |
+| `Ctrl+K` | 开关全局搜索 |
+| `Ctrl+F` | 打开全局搜索 |
+| `Ctrl+V` | 在描述 / 便签中粘贴剪贴板截图 |
+| `Enter` | 新建任务、添加子任务 |
+| `↑` `↓` / `Enter` / `Esc` | 搜索结果导航 / 打开 / 关闭 |
+
+### 代码结构
+
+| 文件 | 职责 |
+| --- | --- |
+| `src/main.rs` | 启动、字体加载（mmap）、应用状态、侧栏导航与任务行绘制 |
+| `src/model.rs` | 数据模型、视图过滤、重复推进、JSON 存储与文件锁 |
+| `src/theme.rs` | 深色主题、图标绘制、优先级旗子等共享控件 |
+| `src/detail.rs` | 右侧详情面板、`eframe::App::update` 布局与快捷键 |
+| `src/schedule.rs` | 日期 / 时间 / 重复规则弹窗，农历与调休判定 |
+| `src/boards.rs` | 日历（月 / 周 / 日、拖拽改期）与四象限视图 |
+| `src/task_menu.rs` | 任务右键菜单、专注计时 |
+| `src/search.rs` | 全局搜索：匹配排序、过滤、分组、键盘导航 |
+| `src/rich_notes.rs` | 图文描述与便签编辑器（链接识别、PNG 图片块、纹理缓存） |
+| `src/desktop_alert.rs` | Windows 原生提醒窗口（独立线程 + Win32 消息循环） |
+| `src/tests.rs` | 视图、重复规则、存储等单元测试 |
+
+主要依赖：`eframe` / `egui` 0.31（glow 后端）、`chrono`、`serde` / `serde_json`、`arboard`（剪贴板）、`image`（PNG）、`linkify`、`tyme4rs`（农历 / 节假日）、`memmap2`、`windows-sys`。
+
+### 测试
+
+```bash
+cargo test
+```
+
+当前 28 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、搜索排序与渲染、右键菜单等。
+
+### 开发说明
+
+- **避免需要 C 编译器的依赖**：项目在缺少 `cc1` 的 GNU 工具链上开发过，因此没有用 SQLite（`rusqlite`），改为 JSON 单文件存储。新增依赖时请避开 `rusqlite` / `ring` / `openssl` 等需要 C 构建的 crate。
+- **离线构建**：网络不稳定时，可把依赖缓存放在项目内的 `target/cargo-local`，再执行
+  `CARGO_HOME=target/cargo-local cargo build --release --offline`。
+- **平台差异**：`desktop_alert`、粘贴截图钩子、中文字体路径都是 Windows 专用，用 `#[cfg(windows)]` 隔离。
+
+### 许可证
+
+仓库暂未添加开源许可证文件，默认保留所有权利。如需使用或分发，请先联系作者。
+
+---
+
+## English
+
+### Features
+
+- **Three-pane layout**: icon rail, navigation, task list and detail panel, in a charcoal dark theme.
+- **Smart views**: Inbox, Today, Next 7 Days, All, Completed, Abandoned, Notes, plus custom lists and tags — all with live counts.
+- **Calendar**: month / week / day views with **drag-and-drop rescheduling** that preserves duration and time of day.
+- **Eisenhower matrix**: automatic importance × urgency quadrants, pinned tasks and optional hiding of completed items.
+- **Rich tasks**: title, rich description (paste screenshots with `Ctrl+V`, clickable links), sticky notes, up to 5 levels of subtasks, 4 priority levels shown as colored flags, tags and list membership.
+- **Dates and reminders**: start / due times, all-day tasks, reminders 0–1440 minutes ahead, persistent alerts and snooze.
+- **12 repeat rules**: none, daily, weekdays, weekly, monthly, yearly, workdays with Chinese holiday adjustments, rest days with public holidays, lunar monthly, lunar yearly, Ebbinghaus review schedule, and custom intervals. Each rule can end never / on a date / after N occurrences. Completing a task schedules the next occurrence and resets its alert state.
+- **Native Windows reminders**: a dedicated thread and a top-most window in the bottom-right corner, independent of main-window repaints, with View / Snooze / Dismiss actions.
+- **Global search** (`Ctrl+K` / `Ctrl+F`): filters for all / todo / done / archived, grouped results for tasks, notes, lists and tags, keyboard navigation (`↑` `↓`, `Enter`, `Esc`) and match highlighting.
+- **Context menu**: dates, priority, subtasks, move to list, tags, focus timer, copy task link (`taskly://task/ID`), pin, convert to note, abandon, delete.
+- **Local-first storage**: a single JSON file guarded by a file lock (single instance), written via temp file + atomic rename, so even a hard kill won't corrupt data.
+- **Small footprint**: release build with `opt-level="z"`, LTO and `strip` produces a ~4.4 MB executable; fonts are memory-mapped with zero copy, screenshot textures are recycled per frame, and idle memory is ~96 MB (about 80 MB of which is the OpenGL driver itself).
+
+### Screenshots
+
+> No screenshots yet — contributions to `docs/` are welcome.
+
+### Getting started
+
+**Requirements**
+
+- Windows 10 / 11 (x64). Native reminders and the paste hook rely on Win32 APIs; other platforms may compile but are untested.
+- A Rust toolchain (edition 2021, 1.80+ recommended).
+
+```bash
+git clone https://github.com/AlexLee5hong/taskly.git
+cd taskly
+cargo run --release
+```
+
+Build output: `target/release/taskly.exe`.
+
+> If you use the `stable-x86_64-pc-windows-gnu` toolchain, make sure `cargo` is on `PATH`:
+> `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+### Data
+
+| Item | Location |
+| --- | --- |
+| Data file | `%LOCALAPPDATA%\Taskly\taskly.json` |
+| Single-instance lock | `%LOCALAPPDATA%\Taskly\taskly.lock` |
+
+- Backup: quit the app and copy `taskly.json`.
+- Format: UTF-8 JSON (`Data { seq, lists, tasks }`) with `#[serde(default)]` on newer fields, so older files load fine.
+- Only one instance can run at a time (file lock), preventing concurrent writes.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` | Toggle global search |
+| `Ctrl+F` | Open global search |
+| `Ctrl+V` | Paste a clipboard image into the description / note editor |
+| `Enter` | Create a task or add a subtask |
+| `↑` `↓` / `Enter` / `Esc` | Navigate / open / close search results |
+
+### Project layout
+
+| File | Responsibility |
+| --- | --- |
+| `src/main.rs` | Startup, font loading (mmap), app state, sidebar navigation and task rows |
+| `src/model.rs` | Data model, view filtering, recurrence advancement, JSON store and file lock |
+| `src/theme.rs` | Dark theme, icon painting, shared widgets such as priority flags |
+| `src/detail.rs` | Detail panel, `eframe::App::update` layout and shortcuts |
+| `src/schedule.rs` | Date / time / repeat pickers, lunar calendar and Chinese holiday handling |
+| `src/boards.rs` | Calendar (month / week / day, drag rescheduling) and Eisenhower matrix |
+| `src/task_menu.rs` | Task context menu and focus timer |
+| `src/search.rs` | Global search: ranking, filters, grouping, keyboard navigation |
+| `src/rich_notes.rs` | Rich description and note editor (links, PNG image blocks, texture cache) |
+| `src/desktop_alert.rs` | Native Windows reminder window (dedicated thread + Win32 message loop) |
+| `src/tests.rs` | Unit tests for views, recurrence and storage |
+
+Main dependencies: `eframe` / `egui` 0.31 (glow backend), `chrono`, `serde` / `serde_json`, `arboard` (clipboard), `image` (PNG), `linkify`, `tyme4rs` (lunar calendar / holidays), `memmap2`, `windows-sys`.
+
+### Tests
+
+```bash
+cargo test
+```
+
+All 28 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, search ranking and rendering, and the context menu.
+
+### Development notes
+
+- **Avoid dependencies that need a C compiler.** The project was developed on a GNU toolchain missing `cc1`, so SQLite (`rusqlite`) was replaced by a single JSON file. When adding crates, steer clear of `rusqlite` / `ring` / `openssl` and similar C-backed libraries.
+- **Offline builds.** With an unstable network, point `CARGO_HOME` at the in-repo cache and build offline:
+  `CARGO_HOME=target/cargo-local cargo build --release --offline`.
+- **Platform specifics.** Native reminders, the paste-image hook and the Chinese font paths are Windows-only and gated behind `#[cfg(windows)]`.
+
+### License
+
+No license file has been added yet; all rights are reserved by default. Please contact the author before using or redistributing.

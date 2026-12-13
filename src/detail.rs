@@ -53,6 +53,33 @@ impl App {
         ui.heading(RichText::new(&t.title).strong());
         rich_notes::editor(ui, t, &self.db);
         ui.separator();
+        ui.strong(format!("子任务   ·   当前第 {depth} 层"));
+        let mut toggle = None;
+        for c in self.data.tasks.iter().filter(|t| t.parent == id) {
+            ui.horizontal(|ui| {
+                let mut done = c.done;
+                if ui.checkbox(&mut done, "").changed() {
+                    toggle = Some(c.id);
+                }
+                if ui.link(&c.title).clicked() {
+                    jump = Some(c.id);
+                }
+            });
+        }
+        if let Some(cid) = toggle {
+            self.data.toggle(cid, now);
+        }
+        if depth < 5 && input(ui, &mut self.child, "添加子任务") {
+            self.data.add(Task {
+                parent: id,
+                list: self.data.get(id).unwrap().list.clone(),
+                title: self.child.trim().into(),
+                ..Default::default()
+            });
+            self.child.clear();
+        }
+        ui.separator();
+        let t = self.data.edit(id);
         ui.horizontal(|ui| {
             ComboBox::from_id_salt("list")
                 .selected_text(if t.list.is_empty() {
@@ -78,34 +105,8 @@ impl App {
                 .hint_text("标签，用空格或逗号分隔")
                 .desired_width(f32::INFINITY),
         );
-        ui.separator();
         if t.note || t.abandoned {
             ui.colored_label(DIM, "笔记和已放弃的任务不触发提醒。");
-        }
-        ui.strong(format!("子任务   ·   当前第 {depth} 层"));
-        let mut toggle = None;
-        for c in self.data.tasks.iter().filter(|t| t.parent == id) {
-            ui.horizontal(|ui| {
-                let mut done = c.done;
-                if ui.checkbox(&mut done, "").changed() {
-                    toggle = Some(c.id);
-                }
-                if ui.link(&c.title).clicked() {
-                    jump = Some(c.id);
-                }
-            });
-        }
-        if let Some(cid) = toggle {
-            self.data.toggle(cid, now);
-        }
-        if depth < 5 && input(ui, &mut self.child, "添加子任务") {
-            self.data.add(Task {
-                parent: id,
-                list: self.data.get(id).unwrap().list.clone(),
-                title: self.child.trim().into(),
-                ..Default::default()
-            });
-            self.child.clear();
         }
         if let Some(j) = jump {
             self.select(j);

@@ -1,0 +1,232 @@
+use super::*;
+
+pub(super) const PAPER: Color32 = Color32::from_gray(26);
+pub(super) const HOVER: Color32 = Color32::from_gray(36);
+pub(super) const ACTIVE: Color32 = Color32::from_gray(48);
+pub(super) const INK: Color32 = Color32::from_gray(224);
+pub(super) const LINE: Color32 = Color32::from_gray(40);
+
+pub(super) fn configure(ctx: &Context) {
+    ctx.set_visuals(Visuals::dark());
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = vec2(7., 8.);
+        s.spacing.button_padding = vec2(8., 5.);
+        s.spacing.interact_size.y = 26.;
+        for (style, size) in [
+            (TextStyle::Body, 14.),
+            (TextStyle::Button, 14.),
+            (TextStyle::Heading, 19.),
+            (TextStyle::Small, 12.),
+        ] {
+            s.text_styles.insert(style, FontId::proportional(size));
+        }
+        let v = &mut s.visuals;
+        v.panel_fill = PAPER;
+        v.window_fill = HOVER;
+        v.extreme_bg_color = Color32::from_gray(33);
+        v.selection.bg_fill = Color32::from_rgb(51, 74, 111);
+        v.override_text_color = Some(INK);
+        v.hyperlink_color = BLUE;
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, LINE);
+        v.widgets.inactive.weak_bg_fill = ACTIVE;
+        v.widgets.inactive.bg_stroke = Stroke::new(1_f32, Color32::from_gray(55));
+        v.widgets.hovered.weak_bg_fill = Color32::from_gray(61);
+    });
+}
+
+pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
+    let stroke = Stroke::new(1.35_f32, color);
+    let line = |x, y, a, b| {
+        p.line_segment([c + vec2(x, y), c + vec2(a, b)], stroke);
+    };
+    let square = || {
+        p.rect_stroke(
+            Rect::from_center_size(c, vec2(14., 14.)),
+            3.,
+            stroke,
+            StrokeKind::Inside,
+        );
+    };
+    match view {
+        View::Today | View::Week => {
+            square();
+            line(-6., -2., 6., -2.);
+            for x in [-3., 3.] {
+                line(x, -8., x, -5.);
+            }
+            if *view == View::Today {
+                p.circle_filled(c + vec2(0., 2.), 1.6, color);
+            } else {
+                line(-3., 2., 3., 2.);
+            }
+        }
+        View::Done => {
+            square();
+            line(-4., 0., -1., 3.);
+            line(-1., 3., 4., -3.);
+        }
+        View::Inbox => {
+            p.rect_stroke(
+                Rect::from_center_size(c, vec2(15., 11.)),
+                2.,
+                stroke,
+                StrokeKind::Inside,
+            );
+            line(-7., 0., -3., 0.);
+            line(3., 0., 7., 0.);
+            line(-3., 0., -2., 2.);
+            line(3., 0., 2., 2.);
+            line(-2., 2., 2., 2.);
+        }
+        View::All => {
+            for x in [-4., 4.] {
+                for y in [-4., 4.] {
+                    p.rect_stroke(
+                        Rect::from_center_size(c + vec2(x, y), vec2(5.5, 5.5)),
+                        1.,
+                        stroke,
+                        StrokeKind::Inside,
+                    );
+                }
+            }
+        }
+        View::List(_) => {
+            for y in [-4., 0., 4.] {
+                line(-6., y, -4., y);
+                line(-2., y, 7., y);
+            }
+        }
+        View::Tag(_) => {
+            for d in [-3., 3.] {
+                line(-7., d, 7., d);
+                line(d + 1., -7., d - 1., 7.);
+            }
+        }
+    }
+}
+
+pub(super) fn empty_detail(ui: &mut Ui) {
+    let r = ui.available_rect_before_wrap();
+    let p = ui.painter();
+    let shade = Color32::from_gray(44);
+    let stroke = Stroke::new(1.3_f32, shade);
+    for i in 0..32 {
+        let c = r.min
+            + vec2(
+                ((i * 37) % 101) as f32 * r.width() / 101.,
+                ((i * 59) % 97) as f32 * r.height() / 97.,
+            );
+        if i % 4 == 0 {
+            for d in [vec2(3., 0.), vec2(0., 3.)] {
+                p.line_segment([c - d, c + d], stroke);
+            }
+        } else {
+            p.circle_filled(c, 1., shade);
+        }
+    }
+    let c = r.center_bottom() - vec2(0., 85.);
+    let at = |x: f32, y: f32| c + vec2(x + 0.32 * y, y - 0.32 * x);
+    for x in [-54., 0.] {
+        p.add(Shape::closed_line(
+            vec![at(x, -34.), at(x + 54., -34.), at(x + 54., 34.), at(x, 34.)],
+            stroke,
+        ));
+        for y in [-21., -11., -1.] {
+            p.line_segment([at(x + 9., y), at(x + 42., y)], stroke);
+        }
+    }
+    p.circle_stroke(at(-81., -20.), 15., stroke);
+    p.line_segment([at(-88., -20.), at(-83., -15.)], stroke);
+    p.line_segment([at(-83., -15.), at(-74., -25.)], stroke);
+}
+
+pub(super) fn task_row(ui: &mut Ui, t: &Task, selected: bool, now: NaiveDateTime) -> (bool, bool) {
+    let date = t.due.or(t.start);
+    let mut meta = Vec::new();
+    if let Some(d) = date {
+        meta.push(stamp(Some(d)));
+    }
+    if t.repeat > 0 {
+        meta.push(REPEAT[t.repeat].to_string());
+    }
+    meta.extend(t.labels().map(|s| format!("#{s}")));
+    if !t.checks.is_empty() {
+        meta.push(format!(
+            "{}/{}",
+            t.checks.iter().filter(|x| x.0).count(),
+            t.checks.len()
+        ));
+    }
+    let h = if meta.is_empty() { 36. } else { 53. };
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let x = r.left() + if t.parent == 0 { 18. } else { 35. };
+    let c = pos2(x, r.top() + 18.);
+    let check = ui
+        .interact(
+            Rect::from_center_size(c, vec2(30., 32.)),
+            ui.id().with("check"),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let body = Rect::from_min_max(pos2(x + 15., r.top()), r.max);
+    let row = ui
+        .interact(body, ui.id().with("title"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let p = ui.painter();
+    if selected || row.hovered() || check.hovered() {
+        p.rect_filled(r, 5., if selected { ACTIVE } else { HOVER });
+    }
+    p.hline(r.x_range(), r.bottom(), Stroke::new(1_f32, LINE));
+    let color = [
+        Color32::from_gray(127),
+        BLUE,
+        Color32::from_rgb(241, 179, 63),
+        RED,
+    ][t.priority];
+    let b = Rect::from_center_size(c, vec2(13., 13.));
+    if t.done {
+        p.rect_filled(b, 3., Color32::from_gray(67));
+        icon(p, c, &View::Done, DIM);
+    } else {
+        p.rect_stroke(
+            b,
+            3.,
+            Stroke::new(1.4_f32, if check.hovered() { INK } else { color }),
+            StrokeKind::Inside,
+        );
+    }
+    let clip = p.with_clip_rect(body.shrink2(vec2(4., 0.)));
+    let title = clip.text(
+        pos2(body.left() + 5., c.y),
+        Align2::LEFT_CENTER,
+        &t.title,
+        FontId::proportional(14.),
+        if t.done { DIM } else { INK },
+    );
+    if t.done {
+        clip.hline(title.x_range(), title.center().y, Stroke::new(1_f32, DIM));
+    }
+    let info = meta.join("    ");
+    if !info.is_empty() {
+        clip.text(
+            pos2(body.left() + 5., c.y + 19.),
+            Align2::LEFT_CENTER,
+            &info,
+            FontId::proportional(12.),
+            if !t.done && date.is_some_and(|d| d < now) {
+                RED
+            } else {
+                DIM
+            },
+        );
+    }
+    let clicked = row.clicked();
+    row.on_hover_text(format!("{}\n{}", t.title, info).trim());
+    let toggle = check.clicked();
+    check.on_hover_text(if t.done {
+        "重新打开"
+    } else {
+        PRIORITY[t.priority]
+    });
+    (toggle, clicked)
+}

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod detail;
+mod theme;
+use theme::*;
 mod model;
 #[cfg(test)]
 mod tests;
@@ -8,7 +10,7 @@ use eframe::egui::*;
 use model::{Id, *};
 use std::collections::BTreeSet;
 const BLUE: Color32 = Color32::from_rgb(117, 177, 255);
-const DIM: Color32 = Color32::from_rgb(155, 168, 191);
+const DIM: Color32 = Color32::from_gray(162);
 const RED: Color32 = Color32::from_rgb(255, 129, 113);
 const FMT: &str = "%Y-%m-%d %H:%M";
 fn main() -> model::Result<()> {
@@ -45,18 +47,7 @@ fn main() -> model::Result<()> {
                 }
             }
             ctx.set_fonts(fonts);
-            ctx.set_visuals(Visuals::dark());
-            ctx.style_mut(|s| {
-                s.spacing.item_spacing = vec2(8., 9.);
-                s.spacing.button_padding = vec2(9., 6.);
-                s.spacing.interact_size.y = 27.;
-                s.text_styles
-                    .insert(TextStyle::Body, FontId::proportional(15.));
-                s.text_styles
-                    .insert(TextStyle::Button, FontId::proportional(15.));
-                s.visuals.selection.bg_fill = Color32::from_rgb(37, 73, 121);
-                s.visuals.override_text_color = Some(Color32::from_rgb(224, 231, 245));
-            });
+            configure(ctx);
             Ok(Box::new(App::new(db, data)))
         }),
     )?;
@@ -87,20 +78,32 @@ fn read_date(s: &str) -> Option<NaiveDateTime> {
         .filter(|d| (1900..=9900).contains(&chrono::Datelike::year(d)))
 }
 fn input(ui: &mut Ui, s: &mut String, hint: &str) -> bool {
-    ui.horizontal(|ui| {
-        let r = ui.add(
-            TextEdit::singleline(s)
-                .desired_width((ui.available_width() - 48.).max(65.))
-                .hint_text(hint),
-        );
-        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        let click = ui.button("＋").clicked();
-        if enter {
-            r.request_focus();
-        }
-        (enter || click) && !s.trim().is_empty()
-    })
-    .inner
+    Frame::new()
+        .fill(Color32::from_gray(35))
+        .corner_radius(5)
+        .inner_margin(Margin::symmetric(4, 3))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                let click = ui
+                    .add(Button::new(RichText::new("＋").color(DIM)).frame(false))
+                    .on_hover_text(hint)
+                    .clicked();
+                let r = ui.add(
+                    TextEdit::singleline(s)
+                        .frame(false)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(hint),
+                );
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                if enter || click {
+                    r.request_focus();
+                }
+                (enter || click) && !s.trim().is_empty()
+            })
+            .inner
+        })
+        .inner
 }
 fn panel(color: [u8; 3]) -> Frame {
     Frame::new()
@@ -145,16 +148,39 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::click());
         let painter = ui.painter();
         if selected {
-            painter.rect_filled(rect, 6., Color32::from_rgb(37, 73, 121));
+            painter.rect_filled(rect, 5., ACTIVE);
         } else if resp.hovered() {
-            painter.rect_filled(rect, 6., Color32::from_rgb(29, 36, 49));
+            painter.rect_filled(rect, 5., HOVER);
         }
-        painter.text(
-            rect.left_center() + vec2(12., 0.),
+        icon(
+            painter,
+            rect.left_center() + vec2(17., 0.),
+            &v,
+            if selected { INK } else { DIM },
+        );
+        let mut text_area = rect;
+        text_area.max.x -= 42.;
+        if let View::List(name) = &v {
+            let i = self.data.lists.iter().position(|s| s == name).unwrap_or(0);
+            painter.circle_filled(
+                rect.right_center() - vec2(41., 0.),
+                3.,
+                [
+                    BLUE,
+                    Color32::GOLD,
+                    Color32::LIGHT_GREEN,
+                    RED,
+                    Color32::from_rgb(202, 135, 241),
+                ][i % 5],
+            );
+            text_area.max.x -= 7.;
+        }
+        painter.with_clip_rect(text_area).text(
+            rect.left_center() + vec2(34., 0.),
             Align2::LEFT_CENTER,
             v.name(),
-            FontId::proportional(15.),
-            Color32::from_rgb(224, 231, 245),
+            FontId::proportional(14.),
+            INK,
         );
         painter.text(
             rect.right_center() - vec2(12., 0.),
@@ -170,10 +196,8 @@ impl App {
         }
     }
     fn sidebar(&mut self, ui: &mut Ui, today: NaiveDate) {
-        ui.label(RichText::new("Taskly").strong().size(27.).color(BLUE));
-        ui.colored_label(DIM, today.to_string());
-        ui.add_space(9.);
-        for v in [View::Inbox, View::Today, View::Week, View::All, View::Done] {
+        ui.spacing_mut().item_spacing.y = 3.;
+        for v in [View::Today, View::Week, View::Inbox, View::All] {
             self.nav(ui, v, today);
         }
         ui.separator();
@@ -192,6 +216,8 @@ impl App {
             self.select(0);
         }
         ui.separator();
+        self.nav(ui, View::Done, today);
+        ui.separator();
         ui.colored_label(DIM, "标签");
         let tags: BTreeSet<String> = self
             .data
@@ -206,40 +232,60 @@ impl App {
     }
     fn center(&mut self, ui: &mut Ui, now: NaiveDateTime) {
         let today = now.date();
-        ui.heading(self.view.name());
-        if let View::List(old) = self.view.clone() {
-            ui.collapsing("管理清单", |ui| {
-                ui.text_edit_singleline(&mut self.rename);
-                let s = self.rename.trim().to_string();
-                if ui
-                    .add_enabled(
-                        !s.is_empty() && !self.data.lists.contains(&s),
-                        Button::new("重命名"),
-                    )
-                    .clicked()
-                {
-                    for t in &mut self.data.tasks {
-                        if t.list == old {
-                            t.list = s.clone();
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(20., 29.), Sense::hover());
+            icon(ui.painter(), r.center(), &self.view, INK);
+            let count = self
+                .data
+                .tasks
+                .iter()
+                .filter(|t| t.visible(&self.view, today))
+                .count();
+            ui.add_sized(
+                [(ui.available_width() - 84.).max(40.), 29.],
+                Label::new(RichText::new(self.view.name()).heading().strong())
+                    .truncate()
+                    .halign(Align::Min),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let View::List(old) = self.view.clone() {
+                    ui.menu_button("···", |ui| {
+                        ui.set_min_width(205.);
+                        ui.label("管理清单");
+                        ui.text_edit_singleline(&mut self.rename);
+                        let s = self.rename.trim().to_string();
+                        if ui
+                            .add_enabled(
+                                !s.is_empty() && !self.data.lists.contains(&s),
+                                Button::new("重命名"),
+                            )
+                            .clicked()
+                        {
+                            for t in &mut self.data.tasks {
+                                if t.list == old {
+                                    t.list = s.clone();
+                                }
+                            }
+                            for l in &mut self.data.lists {
+                                if *l == old {
+                                    *l = s.clone();
+                                }
+                            }
+                            self.view = View::List(s);
+                        } else if ui.button("移除清单，任务移入收集箱").clicked() {
+                            self.data.lists.retain(|x| *x != old);
+                            for t in &mut self.data.tasks {
+                                if t.list == old {
+                                    t.list.clear();
+                                }
+                            }
+                            self.view = View::Inbox;
                         }
-                    }
-                    for l in &mut self.data.lists {
-                        if *l == old {
-                            *l = s.clone();
-                        }
-                    }
-                    self.view = View::List(s);
-                } else if ui.button("移除清单，任务移入收集箱").clicked() {
-                    self.data.lists.retain(|x| *x != old);
-                    for t in &mut self.data.tasks {
-                        if t.list == old {
-                            t.list.clear();
-                        }
-                    }
-                    self.view = View::Inbox;
+                    });
                 }
+                ui.colored_label(DIM, count.to_string());
             });
-        }
+        });
         if self.view != View::Done && input(ui, &mut self.new, "添加任务，回车创建") {
             let mut t = Task {
                 title: self.new.trim().into(),
@@ -255,7 +301,6 @@ impl App {
             self.select(id);
             self.new.clear();
         }
-        ui.separator();
         let ids: Vec<_> = self
             .data
             .tasks
@@ -263,7 +308,22 @@ impl App {
             .filter(|t| t.visible(&self.view, today))
             .map(|t| t.id)
             .collect();
-        ui.colored_label(DIM, format!("{} 项任务", ids.len()));
+        let completed: Vec<_> = self
+            .data
+            .tasks
+            .iter()
+            .filter(|t| {
+                t.done
+                    && match &self.view {
+                        View::Inbox => t.list.is_empty(),
+                        View::List(s) => &t.list == s,
+                        View::All => true,
+                        View::Tag(s) => t.labels().any(|x| x == s),
+                        _ => false,
+                    }
+            })
+            .map(|t| t.id)
+            .collect();
         if ids.is_empty() {
             ui.add_space(54.);
             ui.vertical_centered(|ui| {
@@ -271,54 +331,30 @@ impl App {
             });
         }
         ScrollArea::vertical().id_salt("rows").show(ui, |ui| {
-            for id in ids {
-                let t = self.data.get(id).unwrap().clone();
-                ui.push_id(id, |ui| {
-                    ui.horizontal(|ui| {
-                        let mut done = t.done;
-                        if ui.checkbox(&mut done, "").changed() {
-                            self.data.toggle(id, now);
-                        }
-                        let color = [DIM, Color32::LIGHT_GREEN, Color32::GOLD, RED][t.priority];
-                        let title = format!("{}{}", if t.parent != 0 { "↳ " } else { "" }, t.title);
-                        if ui
-                            .selectable_label(self.selected == id, RichText::new(title).size(16.))
-                            .clicked()
-                        {
-                            self.select(id);
-                        }
-                        if t.priority > 0 {
-                            ui.colored_label(color, PRIORITY[t.priority]);
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add_space(26.);
-                        if let Some(date) = t.due.or(t.start) {
-                            ui.colored_label(
-                                if date < now && !t.done { RED } else { DIM },
-                                stamp(Some(date)),
-                            );
-                        }
-                        if t.repeat > 0 {
-                            ui.colored_label(BLUE, REPEAT[t.repeat]);
-                        }
-                        for tag in t.labels() {
-                            ui.colored_label(BLUE, format!("#{tag}"));
-                        }
-                        if !t.checks.is_empty() {
-                            ui.colored_label(
-                                DIM,
-                                format!(
-                                    "{}/{}",
-                                    t.checks.iter().filter(|x| x.0).count(),
-                                    t.checks.len()
-                                ),
-                            );
-                        }
-                    });
-                    ui.separator();
-                });
+            ui.spacing_mut().item_spacing.y = 0.;
+            self.rows(ui, ids, now);
+            if !completed.is_empty() {
+                ui.add_space(10.);
+                CollapsingHeader::new(format!("已完成   {}", completed.len()))
+                    .id_salt("finished")
+                    .default_open(true)
+                    .show_unindented(ui, |ui| self.rows(ui, completed, now));
             }
         });
+    }
+    fn rows(&mut self, ui: &mut Ui, ids: Vec<Id>, now: NaiveDateTime) {
+        for id in ids {
+            if let Some(t) = self.data.get(id) {
+                let (toggle, open) = ui
+                    .push_id(id, |ui| task_row(ui, t, self.selected == id, now))
+                    .inner;
+                if toggle {
+                    self.data.toggle(id, now);
+                }
+                if open {
+                    self.select(id);
+                }
+            }
+        }
     }
 }

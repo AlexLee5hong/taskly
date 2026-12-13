@@ -3,9 +3,6 @@ impl App {
     pub(super) fn detail(&mut self, ui: &mut Ui, now: NaiveDateTime) {
         let id = self.selected;
         let Some(old) = self.data.get(id).cloned() else {
-            ui.heading("任务详情");
-            ui.add_space(64.);
-            ui.colored_label(DIM, "选择一条任务，编辑时间、标签和步骤。");
             return;
         };
         let mut jump = None;
@@ -195,24 +192,74 @@ impl eframe::App for App {
                 ui.colored_label(RED, &self.error);
             });
         }
+        SidePanel::left("rail")
+            .exact_width(44.)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(HOVER)
+                    .inner_margin(Margin::symmetric(5, 14)),
+            )
+            .show(ctx, |ui| {
+                let (logo, _) = ui.allocate_exact_size(vec2(34., 34.), Sense::hover());
+                ui.painter()
+                    .circle_filled(logo.center(), 14., Color32::from_rgb(65, 91, 137));
+                ui.painter().text(
+                    logo.center(),
+                    Align2::CENTER_CENTER,
+                    "T",
+                    FontId::proportional(19.),
+                    Color32::WHITE,
+                );
+                ui.add_space(6.);
+                for v in [View::All, View::Today, View::Week, View::Inbox, View::Done] {
+                    let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
+                    let active = self.view == v;
+                    if active || res.hovered() {
+                        ui.painter().rect_filled(r, 7., Color32::from_gray(58));
+                    }
+                    icon(
+                        ui.painter(),
+                        r.center(),
+                        &v,
+                        if active { Color32::WHITE } else { DIM },
+                    );
+                    if res
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(v.name())
+                        .clicked()
+                    {
+                        self.view = v;
+                        self.select(0);
+                    }
+                }
+            });
         SidePanel::left("nav")
-            .default_width(205.)
-            .width_range(180.0..=255.)
-            .frame(panel([16, 21, 31]))
+            .default_width(196.)
+            .width_range(175.0..=245.)
+            .frame(
+                Frame::new()
+                    .fill(PAPER)
+                    .inner_margin(Margin::symmetric(7, 15)),
+            )
             .show(ctx, |ui| {
                 ScrollArea::vertical().show(ui, |ui| self.sidebar(ui, now.date()));
             });
         SidePanel::right("edit")
             .default_width(393.)
             .width_range(355.0..=470.)
-            .frame(panel([22, 28, 39]))
+            .frame(panel([26, 26, 26]))
             .show(ctx, |ui| {
+                if self.data.get(self.selected).is_none() {
+                    empty_detail(ui);
+                    return;
+                }
                 ScrollArea::vertical()
                     .id_salt(self.selected)
                     .show(ui, |ui| self.detail(ui, now));
             });
         CentralPanel::default()
-            .frame(panel([11, 15, 23]))
+            .frame(panel([26, 26, 26]))
             .show(ctx, |ui| self.center(ui, now));
         if let Some(t) = self.data.get(self.delete) {
             let id = t.id;

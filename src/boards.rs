@@ -14,6 +14,10 @@ pub(super) struct Calendar {
     scale: Scale,
     draft: String,
     hide_done: bool,
+    // 正在拖拽的任务、它原来的日期格，以及当前悬停的目标格。
+    drag: Option<Id>,
+    from: Option<NaiveDate>,
+    drop: Option<NaiveDate>,
 }
 fn monday(d: NaiveDate) -> NaiveDate {
     d - Duration::days(d.weekday().num_days_from_monday().into())
@@ -98,6 +102,108 @@ mod tests {
             assert!(!t.visible(&v, now.date()));
             t.abandoned = false;
         }
+    }
+    #[test]
+    fn drag_chip_between_days_reschedules_task() {
+        let path = std::env::temp_dir().join(format!("taskly-drag-{}.json", std::process::id()));
+        let (db, mut data) = open(&path).unwrap();
+        let now = read_date("2026-12-13 12:00").unwrap();
+        let id = data.add(Task {
+            title: "拖拽任务".into(),
+            due: read_date("2026-12-15 23:59"),
+            ..Default::default()
+        });
+        let mut app = App::new(db, data);
+        app.view = View::Calendar;
+        app.calendar.focus = Some(now.date());
+        let ctx = Context::default();
+        configure(&ctx);
+        fn frame(app: &mut App, ctx: &Context, now: NaiveDateTime, events: Vec<Event>) -> FullOutput {
+            ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(415., 530.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| app.center(ui, now));
+                },
+            )
+        }
+        // 用日期数字的绘制位置反推单元格左上角（数字画在 min + (15,12)）。
+        fn cell(out: &FullOutput, label: &str) -> Pos2 {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.pos + t.galley.size() * 0.5 - vec2(15., 12.))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("日历上找不到 {label}"))
+        }
+        fn press(pos: Pos2, pressed: bool) -> Event {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }
+        }
+        let first = frame(&mut app, &ctx, now, vec![]);
+        let (from, to) = (
+            cell(&first, "15") + vec2(15., 33.),
+            cell(&first, "20") + vec2(15., 33.),
+        );
+        for events in [
+            vec![Event::PointerMoved(from), press(from, true)],
+            vec![Event::PointerMoved(from + vec2(0., 8.))],
+            vec![Event::PointerMoved(to - vec2(0., 5.))],
+            vec![Event::PointerMoved(to)],
+            vec![press(to, false)],
+        ] {
+            frame(&mut app, &ctx, now, events);
+        }
+        assert_eq!(stamp(app.data.get(id).unwrap().due), "2026-12-20 23:59");
+        // 拖到日历外面松手等于取消。
+        for events in [
+            vec![
+                Event::PointerMoved(to),
+                press(to, true),
+                Event::PointerMoved(to + vec2(0., 10.)),
+            ],
+            vec![Event::PointerMoved(pos2(20., 10.))],
+            vec![press(pos2(20., 10.), false)],
+        ] {
+            frame(&mut app, &ctx, now, events);
+        }
+        assert_eq!(stamp(app.data.get(id).unwrap().due), "2026-12-20 23:59");
+        drop(app);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+    }
+    #[test]
+    fn move_task_keeps_span_and_clears_alert_state() {
+        let path = std::env::temp_dir().join(format!("taskly-move-{}.json", std::process::id()));
+        let (db, mut data) = open(&path).unwrap();
+        let id = data.add(Task {
+            start: read_date("2026-12-01 08:00"),
+            due: read_date("2026-12-03 10:30"),
+            notified: true,
+            snooze: read_date("2026-12-14 09:00"),
+            ..Default::default()
+        });
+        let mut app = App::new(db, data);
+        let from = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        app.move_task(id, from, to);
+        let t = app.data.get(id).unwrap();
+        assert_eq!(stamp(t.start), "2026-12-09 08:00");
+        assert_eq!(stamp(t.due), "2026-12-11 10:30");
+        assert!(!t.notified && t.snooze.is_none());
+        app.move_task(id, to, to);
+        assert_eq!(stamp(app.data.get(id).unwrap().due), "2026-12-11 10:30");
+        drop(app);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
     }
     #[test]
     fn urgency_and_importance() {
@@ -273,6 +379,12 @@ impl App {
         let area = ui.available_rect_before_wrap();
         let w = area.width() / 7.;
         let h = (area.height() - 24.) / weeks as f32;
+        let pointer = ui.ctx().pointer_interact_pos();
+        let drag = self.calendar.drag;
+        let mut target = None;
+        let mut started = None;
+        let mut stopped = false;
+        let mut clicked = None;
         for (col, name) in ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
             .iter()
             .enumerate()
@@ -298,6 +410,13 @@ impl App {
                 Color32::from_gray(30)
             };
             ui.painter().rect_filled(rect, 2., bg);
+            if drag.is_some() && pointer.is_some_and(|x| rect.contains(x)) {
+                target = Some(day);
+                ui.painter()
+                    .rect_filled(rect, 2., Color32::from_rgb(34, 45, 62));
+                ui.painter()
+                    .rect_stroke(rect, 2., Stroke::new(1.5_f32, BLUE), StrokeKind::Inside);
+            }
             let p = ui.painter().with_clip_rect(rect);
             let center = rect.min + vec2(15., 12.);
             if day == today {
@@ -360,10 +479,20 @@ impl App {
             for (n, id) in ids.into_iter().take(shown).enumerate() {
                 let Some(t) = self.data.get(id) else { continue };
                 let r = row(n);
+                let lifted = drag == Some(id);
                 let res = ui
-                    .interact(r, key.with(id), Sense::click())
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text(format!("{}\n{}  {}", t.title, stamp(t.start), stamp(t.due)));
+                    .interact(r, key.with(id), Sense::click_and_drag())
+                    .on_hover_cursor(if lifted {
+                        CursorIcon::Grabbing
+                    } else {
+                        CursorIcon::PointingHand
+                    })
+                    .on_hover_text(format!(
+                        "{}\n{}  {}\n按住拖到别的日期可改期",
+                        t.title,
+                        stamp(t.start),
+                        stamp(t.due)
+                    ));
                 let color = if t.done {
                     DIM
                 } else {
@@ -372,7 +501,9 @@ impl App {
                 p.rect_filled(
                     r,
                     3.,
-                    color.gamma_multiply(if res.hovered() || self.selected == id {
+                    color.gamma_multiply(if lifted {
+                        0.12
+                    } else if res.hovered() || self.selected == id {
                         0.6
                     } else {
                         0.34
@@ -409,11 +540,74 @@ impl App {
                         Stroke::new(1_f32, DIM),
                     );
                 }
+                if res.drag_started() {
+                    started = Some((id, day));
+                }
+                stopped |= res.drag_stopped();
                 if res.clicked() {
-                    self.select(id);
+                    clicked = Some(id);
                 }
                 self.task_menu(res, id, now);
             }
         }
+        if let Some((id, day)) = started {
+            self.calendar.drag = Some(id);
+            self.calendar.from = Some(day);
+            self.calendar.drop = Some(day);
+        }
+        if target.is_some() {
+            self.calendar.drop = target;
+        }
+        if let Some(id) = self.calendar.drag {
+            if let (Some(pos), Some(t)) = (pointer, self.data.get(id)) {
+                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                drag_ghost(ui, t, pos);
+            }
+        }
+        // 松手：落点仍在日历网格内才生效，拖到外面等于取消。
+        let released = stopped || (self.calendar.drag.is_some() && ui.input(|i| i.pointer.any_released()));
+        if released {
+            let to = match pointer {
+                Some(p) if !area.contains(p) => None,
+                _ => self.calendar.drop,
+            };
+            if let (Some(id), Some(from), Some(to)) = (self.calendar.drag, self.calendar.from, to) {
+                if to != from {
+                    self.move_task(id, from, to);
+                }
+            }
+            self.calendar.drag = None;
+            self.calendar.from = None;
+            self.calendar.drop = None;
+        } else if self.calendar.drag.is_none() {
+            self.calendar.drop = None;
+        }
+        if let Some(id) = clicked {
+            self.select(id);
+        }
     }
+    /// 按「拖拽起点格 → 目标格」的日期差整体平移任务，保留开始到截止的跨度与时间点。
+    fn move_task(&mut self, id: Id, from: NaiveDate, to: NaiveDate) {
+        if self.data.get(id).is_none() {
+            return;
+        }
+        let delta = to - from;
+        let t = self.data.edit(id);
+        t.start = t.start.map(|d| d + delta);
+        t.due = t.due.map(|d| d + delta);
+        t.snooze = None;
+        t.notified = false;
+    }
+}
+/// 拖拽时跟随指针的浮动标签。
+fn drag_ghost(ui: &Ui, t: &Task, pos: Pos2) {
+    let painter = ui
+        .ctx()
+        .layer_painter(LayerId::new(Order::Tooltip, eframe::egui::Id::new("calendar-drag")));
+    let galley = painter.layout_no_wrap(t.title.clone(), FontId::proportional(12.), INK);
+    let pad = vec2(8., 5.);
+    let rect = Rect::from_min_size(pos + vec2(12., 10.), galley.size() + pad * 2.);
+    painter.rect_filled(rect, 4., Color32::from_gray(62));
+    painter.rect_stroke(rect, 4., Stroke::new(1_f32, BLUE), StrokeKind::Inside);
+    painter.galley(rect.min + pad, galley, INK);
 }

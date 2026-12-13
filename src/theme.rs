@@ -134,6 +134,14 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
     }
 }
 
+pub(super) fn magnifier(p: &Painter, c: Pos2, color: Color32) {
+    p.circle_stroke(c + vec2(-1., -1.), 5.2, Stroke::new(1.4_f32, color));
+    p.line_segment(
+        [c + vec2(2.6, 2.6), c + vec2(6.4, 6.4)],
+        Stroke::new(1.8_f32, color),
+    );
+}
+
 pub(super) fn empty_detail(ui: &mut Ui) {
     let r = ui.available_rect_before_wrap();
     let p = ui.painter();

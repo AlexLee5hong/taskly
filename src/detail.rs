@@ -112,6 +112,12 @@ impl eframe::App for App {
         rich_notes::begin_frame(ctx);
         let now = Local::now().naive_local();
         ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
+            self.search.toggle();
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            self.search.open_now();
+        }
         let before = self.data.clone();
         if !self.error.is_empty() {
             TopBottomPanel::top("error").show(ctx, |ui| {
@@ -138,6 +144,26 @@ impl eframe::App for App {
                     Color32::WHITE,
                 );
                 ui.add_space(6.);
+                let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
+                if self.search.is_open() || res.hovered() {
+                    ui.painter().rect_filled(r, 7., Color32::from_gray(58));
+                }
+                magnifier(
+                    ui.painter(),
+                    r.center(),
+                    if self.search.is_open() {
+                        Color32::WHITE
+                    } else {
+                        DIM
+                    },
+                );
+                if res
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("搜索  Ctrl+K")
+                    .clicked()
+                {
+                    self.search.open_now();
+                }
                 for v in [
                     View::All,
                     View::Calendar,
@@ -205,6 +231,7 @@ impl eframe::App for App {
             .frame(panel([26, 26, 26]))
             .show(ctx, |ui| self.center(ui, now));
         self.menu_windows(ctx);
+        self.search_window(ctx);
         if let Some(t) = self.data.get(self.delete) {
             let id = t.id;
             Window::new("确认删除")

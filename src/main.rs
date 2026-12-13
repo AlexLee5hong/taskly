@@ -5,6 +5,7 @@ mod desktop_alert;
 mod detail;
 mod rich_notes;
 mod schedule;
+mod search;
 mod task_menu;
 mod theme;
 use theme::*;
@@ -83,6 +84,7 @@ struct App {
     error: String,
     rename: String,
     menu: task_menu::MenuState,
+    search: search::Search,
 }
 fn stamp(d: Option<NaiveDateTime>) -> String {
     d.map(|x| x.format(FMT).to_string()).unwrap_or_default()
@@ -147,6 +149,7 @@ impl App {
             error: String::new(),
             rename: String::new(),
             menu: Default::default(),
+            search: Default::default(),
         }
     }
     fn select(&mut self, id: Id) {

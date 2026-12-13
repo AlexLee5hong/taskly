@@ -14,8 +14,25 @@ impl App {
             }
         }
         ui.horizontal(|ui| {
-            ui.heading("任务详情");
-            if ui
+            ui.heading(if old.note {
+                "笔记详情"
+            } else {
+                "任务详情"
+            });
+            if old.note || old.abandoned {
+                if ui
+                    .button(if old.note {
+                        "转换为任务"
+                    } else {
+                        "恢复任务"
+                    })
+                    .clicked()
+                {
+                    let t = self.data.edit(id);
+                    t.note = false;
+                    t.abandoned = false;
+                }
+            } else if ui
                 .button(if old.done {
                     "重新打开"
                 } else {
@@ -60,11 +77,18 @@ impl App {
         );
         ui.add(
             TextEdit::multiline(&mut t.notes)
-                .desired_rows(3)
-                .hint_text("任务描述与备注")
+                .desired_rows(if t.note { 12 } else { 3 })
+                .hint_text(if t.note {
+                    "笔记正文"
+                } else {
+                    "任务描述与备注"
+                })
                 .desired_width(f32::INFINITY),
         );
         ui.separator();
+        if t.note || t.abandoned {
+            ui.colored_label(DIM, "笔记和已放弃的任务不触发提醒。");
+        }
         ui.strong("日期与提醒");
         for (i, txt) in self.dates.iter_mut().enumerate() {
             ui.horizontal(|ui| {
@@ -261,6 +285,7 @@ impl eframe::App for App {
         CentralPanel::default()
             .frame(panel([26, 26, 26]))
             .show(ctx, |ui| self.center(ui, now));
+        self.menu_windows(ctx);
         if let Some(t) = self.data.get(self.delete) {
             let id = t.id;
             Window::new("确认删除")

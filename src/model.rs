@@ -28,6 +28,14 @@ pub struct Task {
     pub repeat: usize,
     pub alert: Option<i64>,
     pub notified: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub abandoned: bool,
+    #[serde(default)]
+    pub note: bool,
+    #[serde(default)]
+    pub focus_minutes: u32,
 }
 pub const REPEAT: [&str; 6] = [
     "不重复",
@@ -52,6 +60,8 @@ pub enum View {
     Week,
     All,
     Done,
+    Abandoned,
+    Notes,
     List(String),
     Tag(String),
 }
@@ -63,6 +73,8 @@ impl View {
             Self::Week => "最近七天",
             Self::All => "全部待办",
             Self::Done => "已完成",
+            Self::Abandoned => "已放弃",
+            Self::Notes => "笔记",
             Self::List(s) | Self::Tag(s) => s,
         }
     }
@@ -74,6 +86,12 @@ impl Task {
             .filter(|s| !s.is_empty())
     }
     pub fn visible(&self, v: &View, today: NaiveDate) -> bool {
+        if self.abandoned {
+            return *v == View::Abandoned;
+        }
+        if self.note {
+            return *v == View::Notes;
+        }
         if self.done {
             return *v == View::Done;
         }
@@ -81,7 +99,7 @@ impl Task {
         let last = self.due.or(self.start).map(|x| x.date());
         match v {
             View::All => true,
-            View::Done => false,
+            View::Done | View::Abandoned | View::Notes => false,
             View::Inbox => self.list.is_empty(),
             View::List(s) => *s == self.list,
             View::Tag(s) => self.labels().any(|x| x == s),
@@ -92,6 +110,8 @@ impl Task {
     }
     pub fn ringing(&self, now: NaiveDateTime) -> bool {
         !self.done
+            && !self.abandoned
+            && !self.note
             && !self.notified
             && self
                 .alert
@@ -147,10 +167,17 @@ impl Data {
     }
     pub fn branch(&self, id: Id) -> Vec<Id> {
         let mut ids = vec![id];
-        for t in &self.tasks {
-            if ids.contains(&t.parent) {
-                ids.push(t.id)
-            }
+        // 关联已有任务后，子任务可能排在父任务之前。
+        let mut i = 0;
+        while i < ids.len() {
+            let parent = ids[i];
+            ids.extend(
+                self.tasks
+                    .iter()
+                    .filter(|t| t.parent == parent)
+                    .map(|t| t.id),
+            );
+            i += 1;
         }
         ids
     }

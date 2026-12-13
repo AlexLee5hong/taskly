@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod detail;
+mod task_menu;
 mod theme;
 use theme::*;
 mod model;
@@ -68,6 +69,7 @@ struct App {
     dirty: bool,
     error: String,
     rename: String,
+    menu: task_menu::MenuState,
 }
 fn stamp(d: Option<NaiveDateTime>) -> String {
     d.map(|x| x.format(FMT).to_string()).unwrap_or_default()
@@ -127,6 +129,7 @@ impl App {
             dirty: false,
             error: String::new(),
             rename: String::new(),
+            menu: Default::default(),
         }
     }
     fn select(&mut self, id: Id) {
@@ -217,6 +220,8 @@ impl App {
         }
         ui.separator();
         self.nav(ui, View::Done, today);
+        self.nav(ui, View::Abandoned, today);
+        self.nav(ui, View::Notes, today);
         ui.separator();
         ui.colored_label(DIM, "标签");
         let tags: BTreeSet<String> = self
@@ -286,20 +291,36 @@ impl App {
                 ui.colored_label(DIM, count.to_string());
             });
         });
-        if self.view != View::Done && input(ui, &mut self.new, "添加任务，回车创建") {
-            let mut t = Task {
-                title: self.new.trim().into(),
-                ..Default::default()
-            };
-            match &self.view {
-                View::List(s) => t.list = s.clone(),
-                View::Tag(s) => t.tags = s.clone(),
-                View::Today | View::Week => t.due = today.and_hms_opt(23, 59, 0),
-                _ => {}
+        if !matches!(self.view, View::Done | View::Abandoned | View::Notes)
+            && input(ui, &mut self.new, "添加任务，回车创建")
+        {
+            if let Some(id) = self
+                .new
+                .trim()
+                .strip_prefix("taskly://task/")
+                .and_then(|s| s.parse::<Id>().ok())
+            {
+                if self.data.get(id).is_some() {
+                    self.select(id);
+                    self.new.clear();
+                } else {
+                    ui.colored_label(RED, "未找到链接对应的本地任务");
+                }
+            } else {
+                let mut t = Task {
+                    title: self.new.trim().into(),
+                    ..Default::default()
+                };
+                match &self.view {
+                    View::List(s) => t.list = s.clone(),
+                    View::Tag(s) => t.tags = s.clone(),
+                    View::Today | View::Week => t.due = today.and_hms_opt(23, 59, 0),
+                    _ => {}
+                }
+                let id = self.data.add(t);
+                self.select(id);
+                self.new.clear();
             }
-            let id = self.data.add(t);
-            self.select(id);
-            self.new.clear();
         }
         let ids: Vec<_> = self
             .data
@@ -314,6 +335,8 @@ impl App {
             .iter()
             .filter(|t| {
                 t.done
+                    && !t.abandoned
+                    && !t.note
                     && match &self.view {
                         View::Inbox => t.list.is_empty(),
                         View::List(s) => &t.list == s,
@@ -343,11 +366,21 @@ impl App {
         });
     }
     fn rows(&mut self, ui: &mut Ui, ids: Vec<Id>, now: NaiveDateTime) {
+        let mut ids = ids;
+        let pinned: BTreeSet<_> = self
+            .data
+            .tasks
+            .iter()
+            .filter(|t| t.pinned)
+            .map(|t| t.id)
+            .collect();
+        ids.sort_by_key(|id| !pinned.contains(id));
         for id in ids {
             if let Some(t) = self.data.get(id) {
-                let (toggle, open) = ui
+                let (toggle, open, response) = ui
                     .push_id(id, |ui| task_row(ui, t, self.selected == id, now))
                     .inner;
+                self.task_menu(response, id, now);
                 if toggle {
                     self.data.toggle(id, now);
                 }

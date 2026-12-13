@@ -60,6 +60,15 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
                 line(-3., 2., 3., 2.);
             }
         }
+        View::Abandoned => {
+            square();
+            line(-3., 0., 3., 0.);
+        }
+        View::Notes => {
+            square();
+            line(-4., -2., 4., -2.);
+            line(-4., 2., 1., 2.);
+        }
         View::Done => {
             square();
             line(-4., 0., -1., 3.);
@@ -140,9 +149,20 @@ pub(super) fn empty_detail(ui: &mut Ui) {
     p.line_segment([at(-83., -15.), at(-74., -25.)], stroke);
 }
 
-pub(super) fn task_row(ui: &mut Ui, t: &Task, selected: bool, now: NaiveDateTime) -> (bool, bool) {
+pub(super) fn task_row(
+    ui: &mut Ui,
+    t: &Task,
+    selected: bool,
+    now: NaiveDateTime,
+) -> (bool, bool, Response) {
     let date = t.due.or(t.start);
     let mut meta = Vec::new();
+    if t.pinned {
+        meta.push("置顶".to_string());
+    }
+    if t.focus_minutes > 0 {
+        meta.push(format!("预计 {} 分钟", t.focus_minutes));
+    }
     if let Some(d) = date {
         meta.push(stamp(Some(d)));
     }
@@ -163,7 +183,7 @@ pub(super) fn task_row(ui: &mut Ui, t: &Task, selected: bool, now: NaiveDateTime
     let c = pos2(x, r.top() + 18.);
     let check = ui
         .interact(
-            Rect::from_center_size(c, vec2(30., 32.)),
+            Rect::from_min_max(r.min, pos2(x + 15., r.bottom())),
             ui.id().with("check"),
             Sense::click(),
         )
@@ -184,7 +204,18 @@ pub(super) fn task_row(ui: &mut Ui, t: &Task, selected: bool, now: NaiveDateTime
         RED,
     ][t.priority];
     let b = Rect::from_center_size(c, vec2(13., 13.));
-    if t.done {
+    if t.note || t.abandoned {
+        icon(
+            p,
+            c,
+            if t.note {
+                &View::Notes
+            } else {
+                &View::Abandoned
+            },
+            DIM,
+        );
+    } else if t.done {
         p.rect_filled(b, 3., Color32::from_gray(67));
         icon(p, c, &View::Done, DIM);
     } else {
@@ -220,7 +251,8 @@ pub(super) fn task_row(ui: &mut Ui, t: &Task, selected: bool, now: NaiveDateTime
             },
         );
     }
-    let clicked = row.clicked();
+    let response = row.union(check.clone());
+    let clicked = row.clicked() || ((t.note || t.abandoned) && check.clicked());
     row.on_hover_text(format!("{}\n{}", t.title, info).trim());
     let toggle = check.clicked();
     check.on_hover_text(if t.done {
@@ -228,5 +260,5 @@ pub(super) fn task_row(ui: &mut Ui, t: &Task, selected: bool, now: NaiveDateTime
     } else {
         PRIORITY[t.priority]
     });
-    (toggle, clicked)
+    (toggle && !t.note && !t.abandoned, clicked, response)
 }

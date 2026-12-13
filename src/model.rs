@@ -32,6 +32,16 @@ pub struct Task {
     pub alert: Option<i64>,
     pub notified: bool,
     #[serde(default)]
+    pub all_day: bool,
+    #[serde(default)]
+    pub persistent: bool,
+    #[serde(default)]
+    pub snooze: Option<NaiveDateTime>,
+    #[serde(default)]
+    pub interval: u16,
+    #[serde(default)]
+    pub review_step: usize,
+    #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
     pub abandoned: bool,
@@ -40,13 +50,19 @@ pub struct Task {
     #[serde(default)]
     pub focus_minutes: u32,
 }
-pub const REPEAT: [&str; 6] = [
+pub const REPEAT: [&str; 12] = [
     "不重复",
     "每天",
     "工作日（周一至五）",
     "每周",
     "每月",
     "每年",
+    "工作日（含调休）",
+    "休息日（含节假日）",
+    "农历每月",
+    "农历每年",
+    "艾宾浩斯记忆法",
+    "自定义",
 ];
 pub const PRIORITY: [&str; 4] = ["无优先级", "低", "中", "高"];
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq)]
@@ -123,6 +139,7 @@ impl Task {
             && !self.abandoned
             && !self.note
             && !self.notified
+            && self.snooze.is_none_or(|until| now >= until)
             && self
                 .alert
                 .zip(self.start.or(self.due))
@@ -145,6 +162,14 @@ impl Task {
                 3 => base + Duration::weeks(n),
                 4 => base.checked_add_months(Months::new(n as u32))?,
                 5 => base.checked_add_months(Months::new(n as u32 * 12))?,
+                6..=9 => return crate::schedule::next_matching(base, now, self.repeat),
+                10 => {
+                    // Review on days 1, 2, 4, 7, 15 and 30 if completed on time.
+                    let gap = *[1, 1, 2, 3, 8, 15].get(self.review_step)?;
+                    let day = base.date().max(now.date()) + Duration::days(gap);
+                    return Some(day.and_time(base.time()) - base);
+                }
+                11 => base + Duration::days(n * self.interval.max(1) as i64),
                 _ => return None,
             };
             if next > now {
@@ -204,6 +229,13 @@ impl Data {
                 next.start = next.start.map(|d| d + delta);
                 next.due = next.due.map(|d| d + delta);
                 next.notified = false;
+                next.snooze = None;
+                if next.repeat == 10 {
+                    next.review_step += 1;
+                    if next.review_step == 6 {
+                        next.repeat = 0;
+                    }
+                }
                 for c in &mut next.checks {
                     c.0 = false;
                 }

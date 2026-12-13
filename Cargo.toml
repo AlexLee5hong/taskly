@@ -11,6 +11,7 @@ serde_json = "1"
 arboard = "3.7"
 image = { version = "0.25", default-features = false, features = ["png"] }
 linkify = "0.10"
+tyme4rs = "1.5.1"
 
 [target.'cfg(windows)'.dependencies]
 winit = { version = "0.30", default-features = false }

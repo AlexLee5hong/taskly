@@ -183,8 +183,11 @@ pub(super) fn task_row(
     if t.focus_minutes > 0 {
         meta.push(format!("预计 {} 分钟", t.focus_minutes));
     }
-    if let Some(d) = date {
-        meta.push(stamp(Some(d)));
+    if date.is_some() {
+        meta.push(schedule::summary(t));
+        if t.alert.is_some() {
+            meta.push(schedule::alarm(t.alert));
+        }
     }
     if t.repeat > 0 {
         meta.push(REPEAT[t.repeat].to_string());

@@ -24,6 +24,7 @@ impl Task {
         } else {
             self.due = day.and_hms_opt(23, 59, 0);
         }
+        self.snooze = None;
         self.notified = false;
     }
 }
@@ -308,14 +309,10 @@ impl App {
         if let Some(day) = day {
             t.reschedule(day);
         } else {
-            t.start = None;
-            t.due = None;
-            t.repeat = 0;
-            t.alert = None;
-            t.notified = false;
+            schedule::clear(t);
         }
         if self.selected == id {
-            self.dates = [stamp(t.start), stamp(t.due)];
+            self.picker = None;
         }
     }
     fn tag_menu(&mut self, ui: &mut Ui, id: Id) {

@@ -8,17 +8,9 @@ impl App {
         let mut jump = None;
         let lists = self.data.lists.clone();
         let depth = self.data.depth(id);
-        if let Some(p) = self.data.get(old.parent) {
-            if ui.link(format!("返回上级 · {}", p.title)).clicked() {
-                jump = Some(p.id);
-            }
-        }
         ui.horizontal(|ui| {
-            ui.heading(if old.note {
-                "笔记详情"
-            } else {
-                "任务详情"
-            });
+            ui.set_min_height(30.);
+            ui.spacing_mut().item_spacing.x = 9.;
             if old.note || old.abandoned {
                 if ui
                     .button(if old.note {
@@ -32,23 +24,33 @@ impl App {
                     t.note = false;
                     t.abandoned = false;
                 }
-            } else if ui
-                .button(if old.done {
-                    "重新打开"
-                } else {
-                    "标为完成"
-                })
-                .clicked()
-            {
-                self.data.toggle(id, now);
+            } else {
+                let mut done = old.done;
+                if ui
+                    .checkbox(&mut done, "")
+                    .on_hover_text(if old.done {
+                        "重新打开"
+                    } else {
+                        "标为完成"
+                    })
+                    .changed()
+                {
+                    self.data.toggle(id, now);
+                    self.picker = None;
+                }
             }
-            if ui.button(RichText::new("删除").color(RED)).clicked() {
-                self.delete = id;
-            }
+            ui.separator();
+            schedule::editor(ui, self.data.edit(id), &mut self.picker, now);
         });
-        let t = self.data.edit(id);
         ui.separator();
-        ui.heading(&t.title);
+        ui.add_space(6.);
+        if let Some(p) = self.data.get(old.parent) {
+            if ui.link(format!("返回上级 · {}", p.title)).clicked() {
+                jump = Some(p.id);
+            }
+        }
+        let t = self.data.edit(id);
+        ui.heading(RichText::new(&t.title).strong());
         rich_notes::editor(ui, t, &self.db);
         ui.separator();
         ui.horizontal(|ui| {
@@ -75,70 +77,6 @@ impl App {
         if t.note || t.abandoned {
             ui.colored_label(DIM, "笔记和已放弃的任务不触发提醒。");
         }
-        ui.strong("日期与提醒");
-        for (i, txt) in self.dates.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(["开始", "截止"][i]);
-                ui.add(
-                    TextEdit::singleline(txt)
-                        .desired_width(162.)
-                        .hint_text("YYYY-MM-DD HH:MM"),
-                );
-                if ui.small_button("今天").clicked() {
-                    *txt = stamp(now.date().and_hms_opt([9, 18][i], 0, 0));
-                }
-                if ui.small_button("清除").clicked() {
-                    txt.clear();
-                }
-            });
-        }
-        let [start, due] = self.dates.each_ref().map(|s| read_date(s));
-        let valid = self
-            .dates
-            .iter()
-            .all(|s| s.trim().is_empty() || read_date(s).is_some())
-            && !matches!((start,due),(Some(a),Some(b)) if b<a);
-        if valid {
-            t.start = start;
-            t.due = due;
-        } else {
-            ui.colored_label(RED, "时间未保存：请检查日期格式和先后顺序。");
-        }
-        if t.start.or(t.due).is_some() {
-            ui.horizontal(|ui| {
-                ComboBox::from_id_salt("repeat")
-                    .show_index(ui, &mut t.repeat, REPEAT.len(), |i| REPEAT[i]);
-                ComboBox::from_id_salt("alarm")
-                    .selected_text(match t.alert {
-                        None => "不提醒".into(),
-                        Some(0) => "准时提醒".into(),
-                        Some(m) => format!("提前 {m} 分钟"),
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut t.alert, None, "不提醒");
-                        for m in [0, 5, 10, 15, 30, 60, 1440] {
-                            ui.selectable_value(
-                                &mut t.alert,
-                                Some(m),
-                                if m == 0 {
-                                    "准时提醒".into()
-                                } else {
-                                    format!("提前 {m} 分钟")
-                                },
-                            );
-                        }
-                    });
-            });
-            ui.small("按开始时间提醒，未设开始时按截止时间。完成后生成下次任务。");
-        } else {
-            t.repeat = 0;
-            t.alert = None;
-            ui.small("设置时间后可选择重复与提醒。");
-        }
-        if (t.start, t.due, t.alert) != (old.start, old.due, old.alert) {
-            t.notified = false;
-        }
-        ui.separator();
         ui.strong(format!("子任务   ·   当前第 {depth} 层"));
         let mut toggle = None;
         for c in self.data.tasks.iter().filter(|t| t.parent == id) {
@@ -291,7 +229,10 @@ impl eframe::App for App {
                 });
         }
         if let Some(t) = self.data.tasks.iter().find(|t| t.ringing(now)).cloned() {
-            if self.notice != t.id {
+            if self.notice != t.id
+                || (t.persistent && self.attention_at.is_some_and(|at| now >= at))
+            {
+                self.attention_at = Some(now + chrono::Duration::minutes(5));
                 ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
                     UserAttentionType::Critical,
                 ));
@@ -301,8 +242,12 @@ impl eframe::App for App {
                 .collapsible(false)
                 .anchor(Align2::CENTER_TOP, vec2(0., 30.))
                 .show(ctx, |ui| {
-                    ui.heading(t.title);
-                    ui.label(stamp(t.start.or(t.due)));
+                    ui.heading(&t.title);
+                    ui.label(schedule::summary(&t));
+                    if t.persistent && ui.button("5 分钟后再提醒").clicked() {
+                        self.data.edit(t.id).snooze = Some(now + chrono::Duration::minutes(5));
+                        self.notice = 0;
+                    }
                     if ui.button("知道了，查看任务").clicked() {
                         self.data.edit(t.id).notified = true;
                         self.select(t.id);

@@ -164,10 +164,6 @@ fn remove(t: &mut Task, i: usize) {
 pub(super) fn editor(ui: &mut Ui, t: &mut Task, db: &Store) {
     let dir = db.path.with_file_name("pictures");
     let root = ui.make_persistent_id(("rich-notes", t.id));
-    let mut paste_button = ui
-        .small_button("粘贴图片")
-        .on_hover_text("也可以在正文中按 Ctrl+V")
-        .clicked();
     let mut error = ui
         .data_mut(|d| d.get_temp::<String>(root))
         .unwrap_or_default();
@@ -213,12 +209,10 @@ pub(super) fn editor(ui: &mut Ui, t: &mut Task, db: &Store) {
             .data_mut(|d| d.get_temp::<Option<WidgetId>>(WidgetId::new("picture-paste")))
             .flatten()
             == Some(id);
-        if shortcut || (paste_button && i == count) {
-            paste_button = false;
+        if shortcut {
             let end = text.chars().count();
             let range = out
                 .cursor_range
-                .filter(|_| shortcut)
                 .map_or(end..end, |c| c.as_sorted_char_range());
             let result = arboard::Clipboard::new()
                 .and_then(|mut cb| cb.get_image())

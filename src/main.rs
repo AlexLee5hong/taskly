@@ -2,6 +2,7 @@
 mod boards;
 mod detail;
 mod rich_notes;
+mod schedule;
 mod task_menu;
 mod theme;
 use theme::*;
@@ -70,9 +71,10 @@ struct App {
     new: String,
     list: String,
     child: String,
-    dates: [String; 2],
+    picker: Option<schedule::Picker>,
     delete: Id,
     notice: Id,
+    attention_at: Option<NaiveDateTime>,
     dirty: bool,
     error: String,
     rename: String,
@@ -81,6 +83,7 @@ struct App {
 fn stamp(d: Option<NaiveDateTime>) -> String {
     d.map(|x| x.format(FMT).to_string()).unwrap_or_default()
 }
+#[cfg(test)]
 fn read_date(s: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(s.trim(), FMT)
         .ok()
@@ -130,9 +133,10 @@ impl App {
             new: String::new(),
             list: String::new(),
             child: String::new(),
-            dates: Default::default(),
+            picker: None,
             delete: 0,
             notice: 0,
+            attention_at: None,
             dirty: false,
             error: String::new(),
             rename: String::new(),
@@ -142,9 +146,7 @@ impl App {
     fn select(&mut self, id: Id) {
         self.selected = id;
         self.child.clear();
-        if let Some(t) = self.data.get(id) {
-            self.dates = [stamp(t.start), stamp(t.due)];
-        }
+        self.picker = None;
     }
     fn nav(&mut self, ui: &mut Ui, v: View, today: NaiveDate) {
         let count = self

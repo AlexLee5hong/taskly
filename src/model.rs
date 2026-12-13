@@ -1,0 +1,209 @@
+use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime};
+use std::{
+    fs::{self, File},
+    io::Write,
+    path::PathBuf,
+};
+pub struct Store {
+    path: PathBuf,
+    _lock: File,
+}
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+pub type Id = u64;
+#[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Task {
+    pub id: Id,
+    pub parent: Id,
+    pub list: String,
+    pub title: String,
+    pub notes: String,
+    pub tags: String,
+    pub priority: usize,
+    pub checks: Vec<(bool, String)>,
+    pub done: bool,
+    pub start: Option<NaiveDateTime>,
+    pub due: Option<NaiveDateTime>,
+    pub repeat: usize,
+    pub alert: Option<i64>,
+    pub notified: bool,
+}
+pub const REPEAT: [&str; 6] = [
+    "不重复",
+    "每天",
+    "工作日（周一至五）",
+    "每周",
+    "每月",
+    "每年",
+];
+pub const PRIORITY: [&str; 4] = ["无优先级", "低", "中", "高"];
+#[derive(Default, Serialize, Deserialize, Clone, PartialEq)]
+pub struct Data {
+    seq: Id,
+    pub lists: Vec<String>,
+    pub tasks: Vec<Task>,
+}
+#[derive(Clone, PartialEq, Debug, Default)]
+pub enum View {
+    #[default]
+    Inbox,
+    Today,
+    Week,
+    All,
+    Done,
+    List(String),
+    Tag(String),
+}
+impl View {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Inbox => "收集箱",
+            Self::Today => "今天",
+            Self::Week => "最近七天",
+            Self::All => "全部待办",
+            Self::Done => "已完成",
+            Self::List(s) | Self::Tag(s) => s,
+        }
+    }
+}
+impl Task {
+    pub fn labels(&self) -> impl Iterator<Item = &str> {
+        self.tags
+            .split(|c: char| c.is_whitespace() || ",，#".contains(c))
+            .filter(|s| !s.is_empty())
+    }
+    pub fn visible(&self, v: &View, today: NaiveDate) -> bool {
+        if self.done {
+            return *v == View::Done;
+        }
+        let first = self.start.or(self.due).map(|x| x.date());
+        let last = self.due.or(self.start).map(|x| x.date());
+        match v {
+            View::All => true,
+            View::Done => false,
+            View::Inbox => self.list.is_empty(),
+            View::List(s) => *s == self.list,
+            View::Tag(s) => self.labels().any(|x| x == s),
+            View::Today | View::Week => first.zip(last).is_some_and(|(a, b)| {
+                b >= today && a < today + Duration::days(if *v == View::Today { 1 } else { 7 })
+            }),
+        }
+    }
+    pub fn ringing(&self, now: NaiveDateTime) -> bool {
+        !self.done
+            && !self.notified
+            && self
+                .alert
+                .zip(self.start.or(self.due))
+                .is_some_and(|(m, d)| now >= d - Duration::minutes(m))
+    }
+    fn shift(&self, now: NaiveDateTime) -> Option<Duration> {
+        let base = self.start.or(self.due)?;
+        let mut n = 1;
+        loop {
+            let next = match self.repeat {
+                1 => base + Duration::days(n),
+                2 => {
+                    let d = base + Duration::days(n);
+                    if d.weekday().number_from_monday() > 5 {
+                        n += 1;
+                        continue;
+                    }
+                    d
+                }
+                3 => base + Duration::weeks(n),
+                4 => base.checked_add_months(Months::new(n as u32))?,
+                5 => base.checked_add_months(Months::new(n as u32 * 12))?,
+                _ => return None,
+            };
+            if next > now {
+                return Some(next - base);
+            }
+            n += 1;
+        }
+    }
+}
+impl Data {
+    pub fn get(&self, id: Id) -> Option<&Task> {
+        self.tasks.iter().find(|t| t.id == id)
+    }
+    pub fn edit(&mut self, id: Id) -> &mut Task {
+        self.tasks.iter_mut().find(|t| t.id == id).unwrap()
+    }
+    pub fn add(&mut self, mut t: Task) -> Id {
+        self.seq += 1;
+        t.id = self.seq;
+        self.tasks.push(t);
+        self.seq
+    }
+    pub fn depth(&self, mut id: Id) -> usize {
+        let mut n = 0;
+        while let Some(t) = self.get(id) {
+            n += 1;
+            id = t.parent;
+        }
+        n
+    }
+    pub fn branch(&self, id: Id) -> Vec<Id> {
+        let mut ids = vec![id];
+        for t in &self.tasks {
+            if ids.contains(&t.parent) {
+                ids.push(t.id)
+            }
+        }
+        ids
+    }
+    pub fn remove(&mut self, id: Id) {
+        let ids = self.branch(id);
+        self.tasks.retain(|t| !ids.contains(&t.id));
+    }
+    pub fn toggle(&mut self, id: Id, now: NaiveDateTime) {
+        let t = self.get(id).unwrap().clone();
+        self.edit(id).done = !t.done;
+        if !t.done {
+            if let Some(delta) = t.shift(now) {
+                let mut next = t;
+                next.start = next.start.map(|d| d + delta);
+                next.due = next.due.map(|d| d + delta);
+                next.notified = false;
+                for c in &mut next.checks {
+                    c.0 = false;
+                }
+                self.edit(id).repeat = 0;
+                self.add(next);
+            }
+        }
+    }
+}
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub fn open(path: &Path) -> Result<(Store, Data)> {
+    let lock = File::options()
+        .write(true)
+        .read(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"))?;
+    lock.try_lock()?;
+    let data = if path.try_exists()? {
+        serde_json::from_slice(&fs::read(path)?)?
+    } else {
+        Data::default()
+    };
+    Ok((
+        Store {
+            path: path.into(),
+            _lock: lock,
+        },
+        data,
+    ))
+}
+pub fn save(db: &Store, data: &Data) -> Result<()> {
+    let tmp = db.path.with_extension("tmp");
+    let mut f = File::create(&tmp)?;
+    f.write_all(&serde_json::to_vec(data)?)?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(tmp, &db.path)?;
+    Ok(())
+}

@@ -10,6 +10,10 @@ use std::{
 
 // egui-winit consumes Ctrl+V even when there is no text to paste.
 static PASTE: AtomicBool = AtomicBool::new(false);
+/// 当前帧号 + 图片纹理缓存（按 key 记录最后一次被用到的帧）。
+const FRAME: &str = "note-image-frame";
+const IMAGES: &str = "note-image-textures";
+type Images = std::collections::HashMap<u128, (TextureHandle, u64)>;
 #[cfg(windows)]
 pub(super) fn watch_paste(raw: *const std::ffi::c_void) -> bool {
     use windows_sys::Win32::UI::{
@@ -35,6 +39,14 @@ pub(super) fn begin_frame(ctx: &Context) {
         && ctx.input(|i| i.focused && !i.events.iter().any(|e| matches!(e, Event::Paste(_))));
     let target = ctx.memory(|m| m.focused());
     ctx.data_mut(|d| d.insert_temp(WidgetId::new("picture-paste"), target.filter(|_| paste)));
+    // 图片纹理只服务「当前正在看的任务」：每帧给用到的留标记，连续一帧没用上就释放，
+    // 否则每贴一张截图都会永久占住一份全尺寸 RGBA。
+    let frame = ctx.data(|d| d.get_temp::<u64>(eframe::egui::Id::new(FRAME)).unwrap_or(0)) + 1;
+    ctx.data_mut(|d| {
+        d.insert_temp(eframe::egui::Id::new(FRAME), frame);
+        d.get_temp_mut_or_default::<Images>(eframe::egui::Id::new(IMAGES))
+            .retain(|_, (_, seen)| *seen + 1 >= frame);
+    });
 }
 
 fn links(s: &str) -> Vec<std::ops::Range<usize>> {
@@ -92,10 +104,15 @@ fn save_png(dir: &Path, img: arboard::ImageData<'_>) -> model::Result<u128> {
 }
 
 fn picture(ui: &mut Ui, dir: &Path, key: u128) -> bool {
-    let cache = WidgetId::new(("note-image", key));
+    let frame = ui.ctx().data(|d| d.get_temp::<u64>(eframe::egui::Id::new(FRAME)).unwrap_or(0));
     let texture = ui
         .ctx()
-        .data_mut(|d| d.get_temp::<TextureHandle>(cache))
+        .data_mut(|d| {
+            let images = d.get_temp_mut_or_default::<Images>(eframe::egui::Id::new(IMAGES));
+            let (handle, seen) = images.get_mut(&key)?;
+            *seen = frame;
+            Some(handle.clone())
+        })
         .or_else(|| {
             let img = image::open(dir.join(format!("{key}.png")))
                 .ok()?
@@ -107,7 +124,11 @@ fn picture(ui: &mut Ui, dir: &Path, key: u128) -> bool {
             let handle = ui
                 .ctx()
                 .load_texture(key.to_string(), pixels, TextureOptions::LINEAR);
-            ui.ctx().data_mut(|d| d.insert_temp(cache, handle.clone()));
+            ui.ctx()
+                .data_mut(|d| {
+                    d.get_temp_mut_or_default::<Images>(eframe::egui::Id::new(IMAGES))
+                        .insert(key, (handle.clone(), frame));
+                });
             Some(handle)
         });
     let Some(texture) = texture else {

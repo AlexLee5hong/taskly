@@ -2295,6 +2295,7 @@ dependencies = [
  "eframe",
  "image",
  "linkify",
+ "memmap2",
  "serde",
  "serde_json",
  "tyme4rs",

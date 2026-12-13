@@ -48,10 +48,12 @@ fn main() -> model::Result<()> {
                 "C:/Windows/Fonts/simhei.ttf",
                 "C:/Windows/Fonts/simsun.ttc",
             ] {
-                if let Ok(bytes) = std::fs::read(path) {
+                // 借用模式（Cow::Borrowed）：epaint 内部对 owned 数据会 clone 一份给 ab_glyph，
+                // 20MB 的字体文件会因此变成两份。mmap + 'static 切片可以省掉整份拷贝。
+                if let Some(bytes) = mmap_font(path) {
                     fonts
                         .font_data
-                        .insert("cn".into(), FontData::from_owned(bytes).into());
+                        .insert("cn".into(), FontData::from_static(bytes).into());
                     for family in fonts.families.values_mut() {
                         family.push("cn".into());
                     }
@@ -64,6 +66,15 @@ fn main() -> model::Result<()> {
         }),
     )?;
     Ok(())
+}
+/// 把系统字体以只读内存映射的方式借给 epaint：既不复制字节，也不占进程私有内存
+/// （页是文件后备的，可被系统回收）。映射需要活到进程结束，因此直接泄漏。
+fn mmap_font(path: &str) -> Option<&'static [u8]> {
+    let file = std::fs::File::open(path).ok()?;
+    match unsafe { memmap2::Mmap::map(&file) } {
+        Ok(map) => Some(Box::leak(Box::new(map))),
+        Err(_) => Some(Box::leak(std::fs::read(path).ok()?.into_boxed_slice())),
+    }
 }
 struct App {
     db: Store,

@@ -370,12 +370,9 @@ impl App {
                     .open(&mut open)
                     .default_width(260.)
                     .show(ctx, |ui| {
-                        ui.add(
-                            TextEdit::multiline(&mut t.notes)
-                                .hint_text("便签内容")
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(6),
-                        );
+                        ScrollArea::vertical().max_height(480.).show(ui, |ui| {
+                            rich_notes::editor(ui, t, &self.db);
+                        });
                     });
             }
             if !open {

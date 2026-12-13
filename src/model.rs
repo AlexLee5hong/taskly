@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
 };
 pub struct Store {
-    path: PathBuf,
+    pub(super) path: PathBuf,
     _lock: File,
 }
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,9 @@ pub struct Task {
     pub list: String,
     pub title: String,
     pub notes: String,
+    // Each block stores a local PNG id and the paragraph following it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<(u128, String)>,
     pub tags: String,
     pub priority: usize,
     pub checks: Vec<(bool, String)>,

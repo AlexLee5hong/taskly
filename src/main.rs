@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod boards;
 mod detail;
+mod rich_notes;
 mod task_menu;
 mod theme;
 use theme::*;
@@ -22,6 +23,11 @@ fn main() -> model::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let (db, data) = open(&dir.join("taskly.json"))?;
     let options = eframe::NativeOptions {
+        #[cfg(windows)]
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::windows::EventLoopBuilderExtWindows;
+            builder.with_msg_hook(rich_notes::watch_paste);
+        })),
         viewport: ViewportBuilder::default()
             .with_inner_size([1190., 770.])
             .with_min_inner_size([960., 570.]),
@@ -64,7 +70,6 @@ struct App {
     new: String,
     list: String,
     child: String,
-    check: String,
     dates: [String; 2],
     delete: Id,
     notice: Id,
@@ -125,7 +130,6 @@ impl App {
             new: String::new(),
             list: String::new(),
             child: String::new(),
-            check: String::new(),
             dates: Default::default(),
             delete: 0,
             notice: 0,
@@ -138,7 +142,6 @@ impl App {
     fn select(&mut self, id: Id) {
         self.selected = id;
         self.child.clear();
-        self.check.clear();
         if let Some(t) = self.data.get(id) {
             self.dates = [stamp(t.start), stamp(t.due)];
         }

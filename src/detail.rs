@@ -47,14 +47,10 @@ impl App {
             }
         });
         let t = self.data.edit(id);
-        let r = ui.add(
-            TextEdit::singleline(&mut t.title)
-                .font(TextStyle::Heading)
-                .desired_width(f32::INFINITY),
-        );
-        if r.lost_focus() && t.title.trim().is_empty() {
-            t.title = "未命名任务".into();
-        }
+        ui.separator();
+        ui.heading(&t.title);
+        rich_notes::editor(ui, t, &self.db);
+        ui.separator();
         ui.horizontal(|ui| {
             ComboBox::from_id_salt("list")
                 .selected_text(if t.list.is_empty() {
@@ -73,16 +69,6 @@ impl App {
         ui.add(
             TextEdit::singleline(&mut t.tags)
                 .hint_text("标签，用空格或逗号分隔")
-                .desired_width(f32::INFINITY),
-        );
-        ui.add(
-            TextEdit::multiline(&mut t.notes)
-                .desired_rows(if t.note { 12 } else { 3 })
-                .hint_text(if t.note {
-                    "笔记正文"
-                } else {
-                    "任务描述与备注"
-                })
                 .desired_width(f32::INFINITY),
         );
         ui.separator();
@@ -153,29 +139,6 @@ impl App {
             t.notified = false;
         }
         ui.separator();
-        ui.strong(format!(
-            "检查事项   {}/{}",
-            t.checks.iter().filter(|c| c.0).count(),
-            t.checks.len()
-        ));
-        let mut remove = None;
-        for (i, c) in t.checks.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut c.0, "");
-                ui.add(TextEdit::singleline(&mut c.1).desired_width(ui.available_width() - 48.));
-                if ui.small_button("×").clicked() {
-                    remove = Some(i);
-                }
-            });
-        }
-        if let Some(i) = remove {
-            t.checks.remove(i);
-        }
-        if input(ui, &mut self.check, "添加检查项") {
-            t.checks.push((false, self.check.trim().into()));
-            self.check.clear();
-        }
-        ui.separator();
         ui.strong(format!("子任务   ·   当前第 {depth} 层"));
         let mut toggle = None;
         for c in self.data.tasks.iter().filter(|t| t.parent == id) {
@@ -208,6 +171,7 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        rich_notes::begin_frame(ctx);
         let now = Local::now().naive_local();
         ctx.request_repaint_after(std::time::Duration::from_secs(2));
         let before = self.data.clone();

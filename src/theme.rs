@@ -190,13 +190,6 @@ pub(super) fn task_row(
         meta.push(REPEAT[t.repeat].to_string());
     }
     meta.extend(t.labels().map(|s| format!("#{s}")));
-    if !t.checks.is_empty() {
-        meta.push(format!(
-            "{}/{}",
-            t.checks.iter().filter(|x| x.0).count(),
-            t.checks.len()
-        ));
-    }
     let h = if meta.is_empty() { 36. } else { 53. };
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let x = r.left() + if t.parent == 0 { 18. } else { 35. };

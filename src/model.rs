@@ -12,6 +12,14 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub type Id = u64;
+#[derive(Default, Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+pub enum RepeatEnd {
+    #[default]
+    Never,
+    Until(NaiveDate),
+    // Number of additional occurrences after this task.
+    Count(u32),
+}
 #[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Task {
     pub id: Id,
@@ -29,6 +37,8 @@ pub struct Task {
     pub start: Option<NaiveDateTime>,
     pub due: Option<NaiveDateTime>,
     pub repeat: usize,
+    #[serde(default)]
+    pub repeat_end: RepeatEnd,
     pub alert: Option<i64>,
     pub notified: bool,
     #[serde(default)]
@@ -134,16 +144,18 @@ impl Task {
             }),
         }
     }
+    pub fn reminder_at(&self) -> Option<NaiveDateTime> {
+        if self.done || self.abandoned || self.note || self.notified {
+            return None;
+        }
+        let at = self
+            .start
+            .or(self.due)?
+            .checked_sub_signed(Duration::try_minutes(self.alert?)?)?;
+        Some(self.snooze.map_or(at, |until| at.max(until)))
+    }
     pub fn ringing(&self, now: NaiveDateTime) -> bool {
-        !self.done
-            && !self.abandoned
-            && !self.note
-            && !self.notified
-            && self.snooze.is_none_or(|until| now >= until)
-            && self
-                .alert
-                .zip(self.start.or(self.due))
-                .is_some_and(|(m, d)| now >= d - Duration::minutes(m))
+        self.reminder_at().is_some_and(|at| now >= at)
     }
     fn shift(&self, now: NaiveDateTime) -> Option<Duration> {
         let base = self.start.or(self.due)?;
@@ -224,7 +236,10 @@ impl Data {
         let t = self.get(id).unwrap().clone();
         self.edit(id).done = !t.done;
         if !t.done {
-            if let Some(delta) = t.shift(now) {
+            let delta = t.shift(now);
+            self.edit(id).repeat = 0;
+            self.edit(id).repeat_end = RepeatEnd::Never;
+            if let Some(delta) = delta {
                 let mut next = t;
                 next.start = next.start.map(|d| d + delta);
                 next.due = next.due.map(|d| d + delta);
@@ -239,7 +254,24 @@ impl Data {
                 for c in &mut next.checks {
                     c.0 = false;
                 }
-                self.edit(id).repeat = 0;
+                match next.repeat_end {
+                    RepeatEnd::Until(limit) => {
+                        let day = next.start.or(next.due).unwrap().date();
+                        if day > limit {
+                            return;
+                        }
+                        if day == limit {
+                            next.repeat = 0;
+                        }
+                    }
+                    RepeatEnd::Count(0) => return,
+                    RepeatEnd::Count(1) => next.repeat = 0,
+                    RepeatEnd::Count(n) => next.repeat_end = RepeatEnd::Count(n - 1),
+                    RepeatEnd::Never => {}
+                }
+                if next.repeat == 0 {
+                    next.repeat_end = RepeatEnd::Never;
+                }
                 self.add(next);
             }
         }

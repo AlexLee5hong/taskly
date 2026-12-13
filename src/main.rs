@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod boards;
+#[cfg(windows)]
+mod desktop_alert;
 mod detail;
 mod rich_notes;
 mod schedule;
@@ -73,6 +75,8 @@ struct App {
     child: String,
     picker: Option<schedule::Picker>,
     delete: Id,
+    #[cfg(windows)]
+    alerts: Option<desktop_alert::Service>,
     notice: Id,
     attention_at: Option<NaiveDateTime>,
     dirty: bool,
@@ -135,6 +139,8 @@ impl App {
             child: String::new(),
             picker: None,
             delete: 0,
+            #[cfg(windows)]
+            alerts: None,
             notice: 0,
             attention_at: None,
             dirty: false,

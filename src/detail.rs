@@ -228,7 +228,14 @@ impl eframe::App for App {
                     });
                 });
         }
-        if let Some(t) = self.data.tasks.iter().find(|t| t.ringing(now)).cloned() {
+        #[cfg(windows)]
+        let desktop_active = self.desktop_alerts(ctx, self.data != before);
+        #[cfg(not(windows))]
+        let desktop_active = false;
+        if let Some(t) = (!desktop_active)
+            .then(|| self.data.tasks.iter().find(|t| t.ringing(now)).cloned())
+            .flatten()
+        {
             if self.notice != t.id
                 || (t.persistent && self.attention_at.is_some_and(|at| now >= at))
             {

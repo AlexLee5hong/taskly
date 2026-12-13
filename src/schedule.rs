@@ -42,6 +42,7 @@ pub fn clear(t: &mut Task) {
     t.due = None;
     t.alert = None;
     t.repeat = 0;
+    t.repeat_end = RepeatEnd::Never;
     t.notified = false;
     t.snooze = None;
     t.all_day = false;
@@ -120,6 +121,29 @@ enum Menu {
     Time(usize),
     Alarm,
     Repeat,
+    End,
+    EndDate,
+    EndCount,
+}
+fn repeat_text(rule: usize, d: NaiveDate, interval: u16) -> String {
+    match rule {
+        0 => "重复".into(),
+        3 => format!(
+            "每周的周{}",
+            WEEK[d.weekday().num_days_from_monday() as usize]
+        ),
+        4 => format!("每月{}日", d.day()),
+        5 => format!("每年{}月{}日", d.month(), d.day()),
+        11 => format!("每 {} 天", interval.max(1)),
+        _ => REPEAT[rule].into(),
+    }
+}
+fn end_text(end: RepeatEnd) -> String {
+    match end {
+        RepeatEnd::Never => "永不结束".into(),
+        RepeatEnd::Until(d) => format!("直到{}", d.format("%Y/%m/%d")),
+        RepeatEnd::Count(n) => format!("重复{n}次后结束"),
+    }
 }
 pub struct Picker {
     days: [NaiveDate; 2],
@@ -134,10 +158,12 @@ pub struct Picker {
     persistent: bool,
     repeat: usize,
     interval: u16,
-    pending: Option<i64>,
-    continuous: bool,
+    end: RepeatEnd,
+    count: String,
+    end_calendar: Option<(NaiveDate, Vec<Cell>)>,
     custom: i64,
     scroll_time: bool,
+    auto_alarm: bool,
 }
 impl Picker {
     fn new(t: &Task, now: NaiveDateTime) -> Self {
@@ -159,13 +185,15 @@ impl Picker {
             persistent: t.persistent,
             repeat: t.repeat,
             interval: t.interval.max(1),
-            pending: t.alert,
-            continuous: t.persistent,
+            end: t.repeat_end,
+            count: String::new(),
+            end_calendar: None,
             custom: t
                 .alert
                 .filter(|n| ![0, 5, 30, 60, 1440].contains(n))
                 .unwrap_or(15),
             scroll_time: true,
+            auto_alarm: t.start.or(t.due).is_none() && t.alert.is_none(),
         }
     }
     fn values(&self) -> Result<(NaiveDateTime, Option<NaiveDateTime>)> {
@@ -185,6 +213,9 @@ impl Picker {
         let b = self.range.then(|| time(1)).transpose()?;
         if b.is_some_and(|end| end < a) {
             return Err("结束时间不能早于开始时间".into());
+        }
+        if self.repeat != 0 && matches!(self.end, RepeatEnd::Until(d) if d < a.date()) {
+            return Err("重复结束日期不能早于开始日期".into());
         }
         Ok((a, b))
     }
@@ -209,6 +240,11 @@ impl Picker {
             t.review_step = 0;
         }
         t.repeat = self.repeat;
+        t.repeat_end = if self.repeat == 0 {
+            RepeatEnd::Never
+        } else {
+            self.end
+        };
         t.interval = if self.repeat == 11 { self.interval } else { 0 };
         Ok(())
     }
@@ -243,25 +279,51 @@ impl Picker {
                 }
             }
         });
+        if let Some(d) = Self::grid(
+            ui,
+            today,
+            &mut self.month,
+            &mut self.cells,
+            self.days[0],
+            self.range.then_some(self.days[1]),
+            None,
+        ) {
+            self.pick(d);
+        }
+    }
+    fn grid(
+        ui: &mut Ui,
+        today: NaiveDate,
+        month: &mut NaiveDate,
+        cells: &mut Vec<Cell>,
+        selected_day: NaiveDate,
+        last: Option<NaiveDate>,
+        minimum: Option<NaiveDate>,
+    ) -> Option<NaiveDate> {
+        let mut target = *month;
         ui.horizontal(|ui| {
             ui.add_sized(
                 [175., 25.],
                 Label::new(
-                    RichText::new(self.month.format("%Y年%-m月").to_string())
+                    RichText::new(month.format("%Y年%-m月").to_string())
                         .strong()
                         .size(16.),
                 ),
             );
             if ui.button("<").clicked() {
-                self.browse(self.month - Months::new(1));
+                target = *month - Months::new(1);
             }
             if ui.button("今").clicked() {
-                self.browse(today);
+                target = today;
             }
             if ui.button(">").clicked() {
-                self.browse(self.month + Months::new(1));
+                target = *month + Months::new(1);
             }
         });
+        if target != *month && (1900..=2199).contains(&target.year()) {
+            *month = target;
+            *cells = month_cells(target);
+        }
         let (r, _) = ui.allocate_exact_size(vec2(294., 248.), Sense::hover());
         let mut picked = None;
         for (i, name) in WEEK.iter().enumerate() {
@@ -273,28 +335,31 @@ impl Picker {
                 DIM,
             );
         }
-        for (i, cell) in self.cells.iter().enumerate() {
+        for (i, cell) in cells.iter().enumerate() {
             let d = cell.date;
             let p = r.min + vec2(21. + 42. * (i % 7) as f32, 39. + 38. * (i / 7) as f32);
             let rect = Rect::from_center_size(p, vec2(42., 38.));
             let response = ui
                 .interact(rect, ui.id().with(d), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
-            if response.clicked() {
+            let disabled = minimum.is_some_and(|min| d < min);
+            if response.clicked() && !disabled {
                 picked = Some(d);
             }
             let painter = ui.painter();
-            let selected = d == self.days[0] || self.range && d == self.days[1];
+            let selected = d == selected_day || last == Some(d);
             if selected {
                 painter.circle_filled(p, 18., BLUE);
-            } else if response.hovered() || self.range && self.days[0] < d && d < self.days[1] {
+            } else if response.hovered() && !disabled
+                || last.is_some_and(|end| selected_day < d && d < end)
+            {
                 painter.rect_filled(rect, 5., Color32::from_rgb(49, 61, 88));
             }
             let color = if selected {
                 Color32::WHITE
             } else if d == today {
                 LINK
-            } else if d.month() != self.month.month() {
+            } else if disabled || d.month() != month.month() {
                 Color32::from_gray(120)
             } else {
                 Color32::from_gray(233)
@@ -337,27 +402,107 @@ impl Picker {
                 );
             }
         }
-        if let Some(d) = picked {
-            self.pick(d);
-        }
+        picked
     }
     fn row(&mut self, ui: &mut Ui, label: String, menu: Menu) {
-        if ui
-            .add_sized(
-                [294., 30.],
-                Button::new(RichText::new(label).color(LINK)).selected(self.menu == menu),
-            )
-            .clicked()
-        {
+        let active = match menu {
+            Menu::Time(_) => !self.all,
+            Menu::Alarm => self.alert.is_some(),
+            Menu::Repeat => self.repeat != 0,
+            Menu::End => self.end != RepeatEnd::Never,
+            _ => false,
+        };
+        let (r, _) = ui.allocate_exact_size(vec2(294., 36.), Sense::hover());
+        let can_clear = menu == Menu::End && active;
+        let mut hit = r;
+        if can_clear {
+            hit.max.x -= 34.;
+        }
+        let response = ui
+            .interact(hit, ui.next_auto_id().with("option"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let p = ui.painter();
+        let c = r.left_center() + vec2(17., 0.);
+        if response.hovered() || self.menu == menu {
+            p.rect_filled(r, 8., Color32::from_gray(48));
+        }
+        let color = if active {
+            LINK
+        } else {
+            Color32::from_gray(210)
+        };
+        let stroke = Stroke::new(1.5_f32, color);
+        let line = |x, y, a, b| {
+            p.line_segment([c + vec2(x, y), c + vec2(a, b)], stroke);
+        };
+        match menu {
+            Menu::Time(_) | Menu::Alarm => {
+                p.circle_stroke(c, 7., stroke);
+                line(0., -4., 0., 0.);
+                line(0., 0., 3., 1.);
+                if menu == Menu::Alarm {
+                    for s in [-1., 1.] {
+                        line(s * 5., -9., s * 9., -5.);
+                        line(s * 4., 6., s * 6., 8.);
+                    }
+                }
+            }
+            _ => {
+                for s in [-1., 1.] {
+                    line(-7. * s, 0., -7. * s, -3. * s);
+                    line(-7. * s, -3. * s, -5. * s, -5. * s);
+                    line(-5. * s, -5. * s, 6. * s, -5. * s);
+                    line(6. * s, -5. * s, 3. * s, -8. * s);
+                    line(6. * s, -5. * s, 3. * s, -2. * s);
+                }
+                if menu == Menu::End {
+                    p.circle_filled(c + vec2(6., 5.), 3., color);
+                }
+            }
+        }
+        p.text(
+            c + vec2(20., 0.),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(15.),
+            color,
+        );
+        let x = r.right_center() - vec2(17., 0.);
+        if can_clear {
+            p.text(
+                x,
+                Align2::CENTER_CENTER,
+                "×",
+                FontId::proportional(19.),
+                DIM,
+            );
+            if ui
+                .interact(
+                    Rect::from_center_size(x, vec2(32., 32.)),
+                    ui.id().with("reset-limit"),
+                    Sense::click(),
+                )
+                .on_hover_text("恢复永不结束")
+                .clicked()
+            {
+                self.end = RepeatEnd::Never;
+                self.menu = Menu::Closed;
+            }
+        } else {
+            p.add(Shape::line(
+                vec![x + vec2(-2., -5.), x + vec2(3., 0.), x + vec2(-2., 5.)],
+                Stroke::new(1_f32, DIM),
+            ));
+        }
+        if response.clicked() {
             self.scroll_time = true;
             self.menu = if self.menu == menu {
                 Menu::Closed
             } else {
                 menu
             };
-            if self.menu == Menu::Alarm {
-                self.pending = self.alert;
-                self.continuous = self.persistent;
+            if self.menu != Menu::Closed {
+                response.scroll_to_me(Some(Align::Center));
             }
         }
     }
@@ -400,11 +545,13 @@ impl Picker {
     }
     fn alarms(&mut self, ui: &mut Ui) {
         for m in [None, Some(0), Some(5), Some(30), Some(60), Some(1440)] {
-            ui.selectable_value(&mut self.pending, m, alarm(m));
+            if ui.selectable_value(&mut self.alert, m, alarm(m)).clicked() {
+                self.auto_alarm = false;
+            }
         }
         ui.horizontal(|ui| {
             if ui
-                .selectable_label(self.pending == Some(self.custom), "自定义")
+                .selectable_label(self.alert == Some(self.custom), "自定义")
                 .clicked()
                 || ui
                     .add(
@@ -414,23 +561,20 @@ impl Picker {
                     )
                     .changed()
             {
-                self.pending = Some(self.custom);
+                self.auto_alarm = false;
+                self.alert = Some(self.custom);
             }
         });
         ui.add_enabled(
-            self.pending.is_some(),
-            Checkbox::new(&mut self.continuous, "持续提醒 · 可每 5 分钟再提醒"),
+            self.alert.is_some(),
+            Checkbox::new(&mut self.persistent, "持续提醒 · 可每 5 分钟再提醒"),
         );
-        ui.horizontal(|ui| {
-            if ui.button("保存提醒").clicked() {
-                self.alert = self.pending;
-                self.persistent = self.continuous && self.alert.is_some();
-                self.menu = Menu::Closed;
-            }
-            if ui.button("取消").clicked() {
-                self.menu = Menu::Closed;
-            }
-        });
+        if self.alert.is_none() {
+            self.persistent = false;
+        }
+        if ui.button("完成").clicked() {
+            self.menu = Menu::Closed;
+        }
     }
     fn repeats(&mut self, ui: &mut Ui) {
         let d = self.days[0];
@@ -445,6 +589,9 @@ impl Picker {
                 _ => REPEAT[k].into(),
             };
             if ui.selectable_value(&mut self.repeat, k, label).clicked() {
+                if k == 0 {
+                    self.end = RepeatEnd::Never;
+                }
                 self.menu = Menu::Closed;
             }
         }
@@ -500,10 +647,13 @@ impl Picker {
                 };
                 self.row(
                     ui,
-                    format!(
-                        "{name}     {}     >",
-                        if self.all { "全天" } else { &self.times[i] }
-                    ),
+                    if self.all {
+                        name.into()
+                    } else if self.range {
+                        format!("{name}  {}", self.times[i])
+                    } else {
+                        self.times[i].clone()
+                    },
                     Menu::Time(i),
                 );
                 if self.menu == Menu::Time(i) {
@@ -512,13 +662,24 @@ impl Picker {
                 }
             }
         }
+        if self.auto_alarm {
+            self.alert = (!self.all).then_some(0);
+        }
         self.row(
             ui,
-            format!(
-                "提醒     {}{}     >",
-                alarm(self.alert),
-                if self.persistent { " · 持续" } else { "" }
-            ),
+            if self.alert.is_none() {
+                if self.all {
+                    "提醒".into()
+                } else {
+                    "不提醒".into()
+                }
+            } else {
+                format!(
+                    "{}{}",
+                    alarm(self.alert),
+                    if self.persistent { " · 持续" } else { "" }
+                )
+            },
             Menu::Alarm,
         );
         if self.menu == Menu::Alarm {
@@ -526,7 +687,7 @@ impl Picker {
         }
         self.row(
             ui,
-            format!("重复     {}     >", REPEAT[self.repeat]),
+            repeat_text(self.repeat, self.days[0], self.interval),
             Menu::Repeat,
         );
         if self.menu == Menu::Repeat {
@@ -543,7 +704,91 @@ impl Picker {
             });
         }
         if self.repeat > 0 {
-            ui.weak("完成后生成下一次任务");
+            self.row(ui, end_text(self.end), Menu::End);
+            match self.menu {
+                Menu::End => {
+                    for (i, label) in ["永不结束", "按日期结束", "按次数结束"].iter().enumerate()
+                    {
+                        let selected = match self.end {
+                            RepeatEnd::Never => 0,
+                            RepeatEnd::Until(_) => 1,
+                            RepeatEnd::Count(_) => 2,
+                        };
+                        if ui.selectable_label(selected == i, *label).clicked() {
+                            match i {
+                                0 => {
+                                    self.end = RepeatEnd::Never;
+                                    self.menu = Menu::Closed;
+                                }
+                                1 => {
+                                    let date = match self.end {
+                                        RepeatEnd::Until(d) => d,
+                                        _ => self.days[0] + Duration::days(7),
+                                    };
+                                    self.end_calendar = Some((date, month_cells(date)));
+                                    self.menu = Menu::EndDate;
+                                }
+                                _ => {
+                                    self.count = match self.end {
+                                        RepeatEnd::Count(n) => n.to_string(),
+                                        _ => "2".into(),
+                                    };
+                                    self.menu = Menu::EndCount;
+                                }
+                            }
+                            ui.scroll_to_cursor(Some(Align::Center));
+                        }
+                    }
+                }
+                Menu::EndDate => {
+                    let selected = match self.end {
+                        RepeatEnd::Until(d) => d,
+                        _ => self.days[0] + Duration::days(7),
+                    };
+                    let (month, cells) = self
+                        .end_calendar
+                        .get_or_insert_with(|| (selected, month_cells(selected)));
+                    ui.push_id("end-calendar", |ui| {
+                        ui.label("选择结束日期（含当天）");
+                        if let Some(day) =
+                            Self::grid(ui, today, month, cells, selected, None, Some(self.days[0]))
+                        {
+                            self.end = RepeatEnd::Until(day);
+                            self.menu = Menu::Closed;
+                        }
+                        if ui.button("取消").clicked() {
+                            self.menu = Menu::Closed;
+                        }
+                    });
+                }
+                Menu::EndCount => {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut self.count)
+                                .desired_width(96.)
+                                .char_limit(9),
+                        );
+                        ui.label("次后结束（不含本次）");
+                    });
+                    let count = self.count.trim().parse::<u32>().ok().filter(|n| *n > 0);
+                    if count.is_none() {
+                        ui.colored_label(RED, "请输入正整数");
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(count.is_some(), Button::new("确定").fill(BLUE))
+                            .clicked()
+                        {
+                            self.end = RepeatEnd::Count(count.unwrap());
+                            self.menu = Menu::Closed;
+                        }
+                        if ui.button("取消").clicked() {
+                            self.menu = Menu::Closed;
+                        }
+                    });
+                }
+                _ => {}
+            }
         }
         if self.all && self.alert.is_some() {
             ui.weak("全天提醒以首日 00:00 为准");
@@ -605,12 +850,50 @@ mod tests {
         }
     }
     #[test]
+    fn repeat_limits() {
+        let base = at("2026-12-13 21:00");
+        assert_eq!(repeat_text(3, base.date(), 1), "每周的周日");
+        for (end, total) in [
+            (RepeatEnd::Count(4), 5),
+            (RepeatEnd::Until(at("2026-12-20 00:00").date()), 2),
+            (RepeatEnd::Until(base.date()), 1),
+        ] {
+            let mut t = Task::default();
+            let mut p = Picker::new(&t, base);
+            p.repeat = 3;
+            p.end = end;
+            p.save(&mut t).unwrap();
+            let restored: Task = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+            assert_eq!(Picker::new(&restored, base).end, end);
+            let mut data = Data::default();
+            data.add(restored);
+            for i in 0..total {
+                let id = data.tasks[i].id;
+                data.toggle(id, base + Duration::weeks(i as i64));
+            }
+            assert_eq!(data.tasks.len(), total);
+            assert!(data
+                .tasks
+                .iter()
+                .all(|t| t.repeat == 0 && t.repeat_end == RepeatEnd::Never));
+        }
+    }
+    #[test]
     fn render_picker_modes() {
         let ctx = Context::default();
         let now = at("2027-01-13 12:00");
         let mut t = Task::default();
         let mut state = Some(Picker::new(&t, now));
-        for menu in [Menu::Time(0), Menu::Repeat, Menu::Alarm, Menu::Closed] {
+        state.as_mut().unwrap().repeat = 3;
+        for menu in [
+            Menu::Time(0),
+            Menu::Repeat,
+            Menu::Alarm,
+            Menu::End,
+            Menu::EndDate,
+            Menu::EndCount,
+            Menu::Closed,
+        ] {
             state.as_mut().unwrap().menu = menu;
             let _ = ctx.run(Default::default(), |ctx| {
                 CentralPanel::default().show(ctx, |ui| editor(ui, &mut t, &mut state, now));
@@ -631,7 +914,17 @@ pub fn editor(ui: &mut Ui, t: &mut Task, state: &mut Option<Picker>, now: NaiveD
         text.push_str(&format!(" · {}", alarm(t.alert)));
     }
     if t.repeat != 0 {
-        text.push_str(&format!(" · {}", REPEAT[t.repeat]));
+        text.push_str(&format!(
+            " · {}",
+            repeat_text(
+                t.repeat,
+                t.start.or(t.due).unwrap_or(now).date(),
+                t.interval
+            )
+        ));
+        if t.repeat_end != RepeatEnd::Never {
+            text.push_str(&format!(" · {}", end_text(t.repeat_end)));
+        }
     }
     let (rect, calendar) = ui.allocate_exact_size(vec2(18., 22.), Sense::click());
     icon(ui.painter(), rect.center(), &View::Calendar, color);
@@ -681,7 +974,7 @@ pub fn editor(ui: &mut Ui, t: &mut Task, state: &mut Option<Picker>, now: NaiveD
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled(
-                                valid.is_ok() && p.menu != Menu::Alarm,
+                                valid.is_ok() && !matches!(p.menu, Menu::EndCount | Menu::EndDate),
                                 Button::new(RichText::new("确定").color(Color32::WHITE))
                                     .fill(BLUE)
                                     .min_size(vec2(132., 30.)),

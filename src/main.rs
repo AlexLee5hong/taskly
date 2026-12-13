@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod boards;
 mod detail;
 mod task_menu;
 mod theme;
@@ -58,6 +59,7 @@ struct App {
     db: Store,
     data: Data,
     view: View,
+    calendar: boards::Calendar,
     selected: Id,
     new: String,
     list: String,
@@ -118,6 +120,7 @@ impl App {
             db,
             data,
             view: View::Inbox,
+            calendar: Default::default(),
             selected: 0,
             new: String::new(),
             list: String::new(),
@@ -236,6 +239,11 @@ impl App {
         }
     }
     fn center(&mut self, ui: &mut Ui, now: NaiveDateTime) {
+        match self.view {
+            View::Calendar => return self.calendar_view(ui, now),
+            View::Matrix => return self.matrix(ui, now),
+            _ => {}
+        }
         let today = now.date();
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(20., 29.), Sense::hover());

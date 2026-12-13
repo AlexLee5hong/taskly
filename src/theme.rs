@@ -87,6 +87,26 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
             line(3., 0., 2., 2.);
             line(-2., 2., 2., 2.);
         }
+        View::Calendar => {
+            square();
+            line(-6., -3., 6., -3.);
+            for x in [-3.5, 0., 3.5] {
+                for y in [0., 3.5] {
+                    p.circle_filled(c + vec2(x, y), 1., color);
+                }
+            }
+        }
+        View::Matrix => {
+            for x in [-4., 4.] {
+                for y in [-4., 4.] {
+                    p.rect_filled(
+                        Rect::from_center_size(c + vec2(x, y), vec2(7., 7.)),
+                        2.,
+                        color,
+                    );
+                }
+            }
+        }
         View::All => {
             for x in [-4., 4.] {
                 for y in [-4., 4.] {

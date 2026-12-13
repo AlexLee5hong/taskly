@@ -58,6 +58,8 @@ pub enum View {
     Inbox,
     Today,
     Week,
+    Calendar,
+    Matrix,
     All,
     Done,
     Abandoned,
@@ -71,6 +73,8 @@ impl View {
             Self::Inbox => "收集箱",
             Self::Today => "今天",
             Self::Week => "最近七天",
+            Self::Calendar => "日历",
+            Self::Matrix => "四象限",
             Self::All => "全部待办",
             Self::Done => "已完成",
             Self::Abandoned => "已放弃",
@@ -92,13 +96,16 @@ impl Task {
         if self.note {
             return *v == View::Notes;
         }
-        if self.done {
+        if self.done && !matches!(v, View::Calendar | View::Matrix) {
             return *v == View::Done;
         }
         let first = self.start.or(self.due).map(|x| x.date());
         let last = self.due.or(self.start).map(|x| x.date());
         match v {
-            View::All => true,
+            View::All | View::Matrix => true,
+            View::Calendar => first
+                .zip(last)
+                .is_some_and(|(a, b)| a <= today && today <= b),
             View::Done | View::Abandoned | View::Notes => false,
             View::Inbox => self.list.is_empty(),
             View::List(s) => *s == self.list,

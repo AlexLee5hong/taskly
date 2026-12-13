@@ -236,7 +236,15 @@ impl eframe::App for App {
                     Color32::WHITE,
                 );
                 ui.add_space(6.);
-                for v in [View::All, View::Today, View::Week, View::Inbox, View::Done] {
+                for v in [
+                    View::All,
+                    View::Calendar,
+                    View::Matrix,
+                    View::Today,
+                    View::Week,
+                    View::Inbox,
+                    View::Done,
+                ] {
                     let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
                     let active = self.view == v;
                     if active || res.hovered() {
@@ -258,30 +266,39 @@ impl eframe::App for App {
                     }
                 }
             });
-        SidePanel::left("nav")
-            .default_width(196.)
-            .width_range(175.0..=245.)
-            .frame(
-                Frame::new()
-                    .fill(PAPER)
-                    .inner_margin(Margin::symmetric(7, 15)),
-            )
-            .show(ctx, |ui| {
-                ScrollArea::vertical().show(ui, |ui| self.sidebar(ui, now.date()));
-            });
-        SidePanel::right("edit")
-            .default_width(393.)
-            .width_range(355.0..=470.)
-            .frame(panel([26, 26, 26]))
-            .show(ctx, |ui| {
-                if self.data.get(self.selected).is_none() {
-                    empty_detail(ui);
-                    return;
-                }
-                ScrollArea::vertical()
-                    .id_salt(self.selected)
-                    .show(ui, |ui| self.detail(ui, now));
-            });
+        let board = matches!(self.view, View::Calendar | View::Matrix);
+        if !board {
+            SidePanel::left("nav")
+                .default_width(196.)
+                .width_range(175.0..=245.)
+                .frame(
+                    Frame::new()
+                        .fill(PAPER)
+                        .inner_margin(Margin::symmetric(7, 15)),
+                )
+                .show(ctx, |ui| {
+                    ScrollArea::vertical().show(ui, |ui| self.sidebar(ui, now.date()));
+                });
+        }
+        if !board || self.data.get(self.selected).is_some() {
+            SidePanel::right("edit")
+                .default_width(393.)
+                .width_range(355.0..=470.)
+                .frame(panel([26, 26, 26]))
+                .show(ctx, |ui| {
+                    if board && ui.button("关闭详情").clicked() {
+                        self.select(0);
+                        return;
+                    }
+                    if self.data.get(self.selected).is_none() {
+                        empty_detail(ui);
+                        return;
+                    }
+                    ScrollArea::vertical()
+                        .id_salt(self.selected)
+                        .show(ui, |ui| self.detail(ui, now));
+                });
+        }
         CentralPanel::default()
             .frame(panel([26, 26, 26]))
             .show(ctx, |ui| self.center(ui, now));

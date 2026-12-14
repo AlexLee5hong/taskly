@@ -230,6 +230,7 @@ pub(super) fn task_row(
     t: &Task,
     selected: bool,
     now: NaiveDateTime,
+    sortable: bool,
 ) -> (bool, bool, Response) {
     let date = t.due.or(t.start);
     let mut meta = Vec::new();
@@ -253,20 +254,57 @@ pub(super) fn task_row(
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let x = r.left() + if t.parent == 0 { 18. } else { 35. };
     let c = pos2(x, r.top() + 18.);
+    // 可排序时行首留一条抓手机：它自带拖拽 sense，并且不能和复选框的点击区重叠——
+    // 否则按住抓手拖动会被只有 click 的复选框吃掉，表现就是「拖不动」。
+    let grip = sortable.then(|| {
+        ui.interact(
+            Rect::from_min_max(r.min, pos2(x - 4., r.bottom())),
+            ui.id().with("grip"),
+            Sense::click_and_drag(),
+        )
+        .on_hover_cursor(CursorIcon::Grab)
+        .on_hover_text("按住拖动调整顺序")
+    });
+    let grip_hover = grip.as_ref().is_some_and(|g| g.hovered() || g.dragged());
     let check = ui
         .interact(
-            Rect::from_min_max(r.min, pos2(x + 15., r.bottom())),
+            Rect::from_min_max(
+                pos2(if sortable { x - 4. } else { r.left() }, r.top()),
+                pos2(x + 15., r.bottom()),
+            ),
             ui.id().with("check"),
-            Sense::click(),
+            if sortable {
+                Sense::click_and_drag()
+            } else {
+                Sense::click()
+            },
         )
-        .on_hover_cursor(CursorIcon::PointingHand);
+        .on_hover_cursor(if sortable {
+            CursorIcon::Grab
+        } else {
+            CursorIcon::PointingHand
+        });
     let body = Rect::from_min_max(pos2(x + 15., r.top()), r.max);
     let row = ui
-        .interact(body, ui.id().with("title"), Sense::click())
+        .interact(
+            body,
+            ui.id().with("title"),
+            if sortable {
+                Sense::click_and_drag()
+            } else {
+                Sense::click()
+            },
+        )
         .on_hover_cursor(CursorIcon::PointingHand);
     let p = ui.painter();
-    if selected || row.hovered() || check.hovered() {
+    if selected || row.hovered() || check.hovered() || grip_hover {
         p.rect_filled(r, 5., if selected { ACTIVE } else { HOVER });
+    }
+    // 可拖拽排序时，悬停显示抓手点，提示这一行可以按住拖动。
+    if sortable && (row.hovered() || row.dragged() || grip_hover) {
+        for dy in [-5., 0., 5.] {
+            p.circle_filled(pos2(r.left() + 9., c.y + dy), 1.2, Color32::from_gray(96));
+        }
     }
     p.hline(r.x_range(), r.bottom(), Stroke::new(1_f32, LINE));
     let color = [
@@ -323,9 +361,16 @@ pub(super) fn task_row(
             },
         );
     }
-    let response = row.union(check.clone());
+    let mut response = row.union(check.clone());
+    if let Some(grip) = grip {
+        response = response.union(grip);
+    }
     let clicked = row.clicked() || ((t.note || t.abandoned) && check.clicked());
-    row.on_hover_text(format!("{}\n{}", t.title, info).trim());
+    let mut hint = format!("{}\n{}", t.title, info);
+    if sortable {
+        hint.push_str("\n按住拖动可调整顺序");
+    }
+    row.on_hover_text(hint.trim());
     let toggle = check.clicked();
     check.on_hover_text(if t.done {
         "重新打开"

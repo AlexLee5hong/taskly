@@ -98,6 +98,305 @@ fn repeat_rules() {
     }
 }
 #[test]
+fn place_moves_task_with_subtree() {
+    let mut d = Data::default();
+    let a = d.add(Task::default());
+    let b = d.add(Task::default());
+    let p = d.add(Task {
+        parent: b,
+        ..Default::default()
+    });
+    let c = d.add(Task::default());
+    let ids = |d: &Data| d.tasks.iter().map(|t| t.id).collect::<Vec<_>>();
+    // a 拖到 c 前面
+    d.place(a, c, false);
+    assert_eq!(ids(&d), vec![b, p, a, c]);
+    // b 连同子任务 p 一起拖到 a 后面（子任务不会散落）
+    d.place(b, a, true);
+    assert_eq!(ids(&d), vec![a, b, p, c]);
+    // 不能把任务拖进自己的子树，顺序不变
+    d.place(b, p, true);
+    assert_eq!(ids(&d), vec![a, b, p, c]);
+    // 拖到末尾
+    d.place(a, c, true);
+    assert_eq!(ids(&d), vec![b, p, c, a]);
+}
+
+#[test]
+fn drop_slot_uses_row_centers() {
+    let rows = [
+        (1, Rect::from_min_max(pos2(0., 0.), pos2(100., 40.))),
+        (2, Rect::from_min_max(pos2(0., 40.), pos2(100., 80.))),
+    ];
+    assert_eq!(drop_slot(&rows, 5.), 0);
+    assert_eq!(drop_slot(&rows, 19.), 0);
+    assert_eq!(drop_slot(&rows, 21.), 1);
+    assert_eq!(drop_slot(&rows, 79.), 2);
+}
+
+/// 收集箱拖拽排序：把第三行拖到最上面，任务顺序跟着变。
+#[test]
+fn inbox_drag_reorders_rows() {
+    let path = std::env::temp_dir().join(format!("taskly-reorder-{}.json", std::process::id()));
+    let (db, mut data) = open(&path).unwrap();
+    let a = data.add(Task::default());
+    let b = data.add(Task::default());
+    let c = data.add(Task::default());
+    let mut app = App::new(db, data);
+    let ctx = Context::default();
+    configure(&ctx);
+    let now = Local::now().naive_local();
+    {
+        let mut frame = |events| {
+            ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        app.rows(ui, vec![a, b, c], now, true);
+                    });
+                },
+            )
+        };
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![]);
+        // 按住第三行，往上拖到第一行中线以上，再松手
+        frame(vec![Event::PointerMoved(pos2(100., 98.)), press(pos2(100., 98.), true)]);
+        frame(vec![Event::PointerMoved(pos2(100., 14.))]);
+        frame(vec![press(pos2(100., 14.), false)]);
+    }
+    assert_eq!(
+        app.data.tasks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        vec![c, a, b]
+    );
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}
+
+/// 列表比视口高（可滚动）时，滚动区域不能抢走行的拖拽。真实界面里行就挂在 ScrollArea 下。
+#[test]
+fn scroll_area_keeps_row_drag() {
+    let path = std::env::temp_dir().join(format!("taskly-scroll-{}.json", std::process::id()));
+    let (db, mut data) = open(&path).unwrap();
+    let ids: Vec<Id> = (0..30).map(|_| data.add(Task::default())).collect();
+    let (a, b, c) = (ids[0], ids[1], ids[2]);
+    let mut app = App::new(db, data);
+    let ctx = Context::default();
+    configure(&ctx);
+    let now = Local::now().naive_local();
+    {
+        let mut frame = |events| {
+            ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 400.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        ScrollArea::vertical().id_salt("rows").show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.;
+                            app.rows(ui, ids.clone(), now, true);
+                        });
+                    });
+                },
+            )
+        };
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![]);
+        frame(vec![Event::PointerMoved(pos2(100., 98.)), press(pos2(100., 98.), true)]);
+        frame(vec![Event::PointerMoved(pos2(100., 14.))]);
+        frame(vec![press(pos2(100., 14.), false)]);
+    }
+    assert_eq!(
+        app.data.tasks.iter().take(3).map(|t| t.id).collect::<Vec<_>>(),
+        vec![c, a, b]
+    );
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}
+
+/// 走真实 center() 布局（头部 + 输入框 + ScrollArea）的拖拽，复现「拖不动」。
+#[test]
+fn center_layout_supports_drag() {
+    let path = std::env::temp_dir().join(format!("taskly-center-{}.json", std::process::id()));
+    let (db, mut data) = open(&path).unwrap();
+    data.add(Task {
+        title: "甲".into(),
+        ..Default::default()
+    });
+    data.add(Task {
+        title: "乙".into(),
+        ..Default::default()
+    });
+    data.add(Task {
+        title: "丙".into(),
+        ..Default::default()
+    });
+    let mut app = App::new(db, data);
+    app.view = View::Inbox;
+    let ctx = Context::default();
+    configure(&ctx);
+    let now = Local::now().naive_local();
+    let titles = |out: &eframe::egui::FullOutput, want: &str| {
+        out.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == want => Some(t.pos.y + t.galley.size().y / 2.),
+            _ => None,
+        })
+    };
+    let mut frame = |events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| app.center(ui, now));
+            },
+        )
+    };
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let out = frame(vec![]);
+    let (first, third) = match (titles(&out, "甲"), titles(&out, "丙")) {
+        (Some(a), Some(c)) => (a, c),
+        other => panic!("找不到行文字位置: {other:?}"),
+    };
+    frame(vec![
+        Event::PointerMoved(pos2(120., third)),
+        press(pos2(120., third), true),
+    ]);
+    frame(vec![Event::PointerMoved(pos2(120., first - 12.))]);
+    frame(vec![press(pos2(120., first - 12.), false)]);
+    assert_eq!(
+        app.data.tasks.iter().map(|t| t.title.clone()).collect::<Vec<_>>(),
+        vec!["丙", "甲", "乙"]
+    );
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}
+
+/// 从行左侧「抓手点」起拖也要能排序（抓手不能落在复选框的点击区里）。
+#[test]
+fn drag_from_grip_handle_reorders_rows() {
+    let path = std::env::temp_dir().join(format!("taskly-grip-{}.json", std::process::id()));
+    let (db, mut data) = open(&path).unwrap();
+    let a = data.add(Task::default());
+    let b = data.add(Task::default());
+    let c = data.add(Task::default());
+    let mut app = App::new(db, data);
+    let ctx = Context::default();
+    configure(&ctx);
+    let now = Local::now().naive_local();
+    {
+        let mut frame = |events| {
+            ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        app.rows(ui, vec![a, b, c], now, true);
+                    });
+                },
+            )
+        };
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        // x = 20 落在行左侧的抓手 / 复选框区
+        frame(vec![]);
+        frame(vec![Event::PointerMoved(pos2(20., 98.)), press(pos2(20., 98.), true)]);
+        frame(vec![Event::PointerMoved(pos2(20., 14.))]);
+        frame(vec![press(pos2(20., 14.), false)]);
+    }
+    assert_eq!(
+        app.data.tasks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        vec![c, a, b]
+    );
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}
+
+/// 从复选框所在的整块行首区域起拖也能排序，不依赖点中很窄的抓手。
+#[test]
+fn drag_from_checkbox_area_reorders_rows() {
+    let path = std::env::temp_dir().join(format!("taskly-checkbox-drag-{}.json", std::process::id()));
+    let (db, mut data) = open(&path).unwrap();
+    let a = data.add(Task::default());
+    let b = data.add(Task::default());
+    let c = data.add(Task::default());
+    let mut app = App::new(db, data);
+    let ctx = Context::default();
+    configure(&ctx);
+    let now = Local::now().naive_local();
+    {
+        let mut frame = |events| {
+            ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        app.rows(ui, vec![a, b, c], now, true);
+                    });
+                },
+            )
+        };
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        // x = 28 靠近方框中心，比抓手点更贴近真实用户按下位置
+        frame(vec![]);
+        frame(vec![Event::PointerMoved(pos2(28., 98.)), press(pos2(28., 98.), true)]);
+        frame(vec![Event::PointerMoved(pos2(28., 14.))]);
+        frame(vec![press(pos2(28., 14.), false)]);
+    }
+    assert_eq!(
+        app.data.tasks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        vec![c, a, b]
+    );
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn storage() {
     let path = std::env::temp_dir().join(format!(
         "taskly-{}-{}.json",

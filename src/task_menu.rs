@@ -431,7 +431,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    CentralPanel::default().show(ctx, |ui| app.rows(ui, vec![a, b], now));
+                    CentralPanel::default().show(ctx, |ui| app.rows(ui, vec![a, b], now, false));
                 },
             )
         };

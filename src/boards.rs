@@ -314,7 +314,7 @@ impl App {
                             .default_open(g != 5)
                             .show_unindented(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 0.;
-                                self.rows(ui, ids, now);
+                                self.rows(ui, ids, now, false);
                             });
                     }
                 });
@@ -372,7 +372,7 @@ impl App {
             ));
             ScrollArea::vertical()
                 .id_salt(("agenda", d))
-                .show(ui, |ui| self.rows(ui, ids, now));
+                .show(ui, |ui| self.rows(ui, ids, now, false));
             return;
         }
         let (start, weeks) = grid(d, self.calendar.scale);
@@ -599,8 +599,8 @@ impl App {
         t.notified = false;
     }
 }
-/// 拖拽时跟随指针的浮动标签。
-fn drag_ghost(ui: &Ui, t: &Task, pos: Pos2) {
+/// 拖拽时跟随指针的浮动标签（日历改期与列表排序共用）。
+pub(super) fn drag_ghost(ui: &Ui, t: &Task, pos: Pos2) {
     let painter = ui
         .ctx()
         .layer_painter(LayerId::new(Order::Tooltip, eframe::egui::Id::new("calendar-drag")));

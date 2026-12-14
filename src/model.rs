@@ -232,6 +232,26 @@ impl Data {
         let ids = self.branch(id);
         self.tasks.retain(|t| !ids.contains(&t.id));
     }
+    /// 拖拽排序：把 id 连同整棵子任务树搬到 anchor 之前（after = false）或之后。
+    /// 收集箱 / 清单的顺序就是 `tasks` 里的先后顺序，所以直接挪动数组元素即可；
+    /// 不能把任务拖进自己的子树里（那样会断开父子关系），直接忽略。
+    pub fn place(&mut self, id: Id, anchor: Id, after: bool) {
+        if id == anchor || self.get(id).is_none() || self.get(anchor).is_none() {
+            return;
+        }
+        let ids = self.branch(id);
+        if ids.contains(&anchor) {
+            return;
+        }
+        // 取出整棵子树（保持原有相对顺序），再插到锚点前面或后面。
+        let (moved, rest): (Vec<Task>, Vec<Task>) = std::mem::take(&mut self.tasks)
+            .into_iter()
+            .partition(|t| ids.contains(&t.id));
+        let at = rest.iter().position(|t| t.id == anchor).unwrap() + usize::from(after);
+        let mut tasks = rest;
+        tasks.splice(at..at, moved);
+        self.tasks = tasks;
+    }
     pub fn toggle(&mut self, id: Id, now: NaiveDateTime) {
         let t = self.get(id).unwrap().clone();
         self.edit(id).done = !t.done;

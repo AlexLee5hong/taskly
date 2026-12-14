@@ -17,6 +17,7 @@ A local-first desktop task manager built with Rust and eframe/egui — inbox, li
 - **日历**：月 / 周 / 日三种视图，任务条目可直接**拖拽改期**（保留原时间跨度与时分）。
 - **四象限**：按「重要 × 紧急」自动归类，支持置顶与隐藏已完成。
 - **任务编辑**：标题、图文描述（支持粘贴截图 `Ctrl+V`、链接可点击）、便签、多级子任务（最多 5 层）、4 级优先级彩色旗子、标签、所属清单。
+- **手动排序**：收集箱与自定义清单里的任务可按住拖动调整上下位置（子任务跟着父任务一起走），顺序随即写入数据文件；置顶任务仍固定在最前。
 - **时间与提醒**：开始 / 截止时间、全天任务、提前 0～1440 分钟提醒、持续提醒、稍后提醒（Snooze）。
 - **重复规则 12 档**：不重复、每天、工作日、每周、每月、每年、工作日（含调休）、休息日（含节假日）、农历每月、农历每年、艾宾浩斯记忆法、自定义间隔；结束条件支持「永不 / 按日期 / 按次数」。完成任务后自动生成下一期并重置提醒状态。
 - **Windows 原生提醒**：独立线程 + 屏幕右下角置顶窗口，不依赖主窗口是否重绘，可「查看 / 延后 / 确认」。
@@ -72,7 +73,7 @@ cargo run --release
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/main.rs` | 启动、字体加载（mmap）、应用状态、侧栏导航与任务行绘制 |
+| `src/main.rs` | 启动、字体加载（mmap）、应用状态、侧栏导航、任务行绘制与收集箱拖拽排序 |
 | `src/model.rs` | 数据模型、视图过滤、重复推进、JSON 存储与文件锁 |
 | `src/theme.rs` | 深色主题、图标绘制、优先级旗子等共享控件 |
 | `src/detail.rs` | 右侧详情面板、`eframe::App::update` 布局与快捷键 |
@@ -92,7 +93,7 @@ cargo run --release
 cargo test
 ```
 
-当前 28 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、搜索排序与渲染、右键菜单等。
+当前 32 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、收集箱拖拽排序、搜索排序与渲染、右键菜单等。
 
 ### 开发说明
 
@@ -116,6 +117,7 @@ cargo test
 - **Calendar**: month / week / day views with **drag-and-drop rescheduling** that preserves duration and time of day.
 - **Eisenhower matrix**: automatic importance × urgency quadrants, pinned tasks and optional hiding of completed items.
 - **Rich tasks**: title, rich description (paste screenshots with `Ctrl+V`, clickable links), sticky notes, up to 5 levels of subtasks, 4 priority levels shown as colored flags, tags and list membership.
+- **Manual ordering**: tasks in the inbox and custom lists can be dragged up and down (subtasks travel with their parent) and the order is saved with the data; pinned tasks stay on top.
 - **Dates and reminders**: start / due times, all-day tasks, reminders 0–1440 minutes ahead, persistent alerts and snooze.
 - **12 repeat rules**: none, daily, weekdays, weekly, monthly, yearly, workdays with Chinese holiday adjustments, rest days with public holidays, lunar monthly, lunar yearly, Ebbinghaus review schedule, and custom intervals. Each rule can end never / on a date / after N occurrences. Completing a task schedules the next occurrence and resets its alert state.
 - **Native Windows reminders**: a dedicated thread and a top-most window in the bottom-right corner, independent of main-window repaints, with View / Snooze / Dismiss actions.
@@ -171,7 +173,7 @@ Build output: `target/release/taskly.exe`.
 
 | File | Responsibility |
 | --- | --- |
-| `src/main.rs` | Startup, font loading (mmap), app state, sidebar navigation and task rows |
+| `src/main.rs` | Startup, font loading (mmap), app state, sidebar navigation, task rows and inbox drag reordering |
 | `src/model.rs` | Data model, view filtering, recurrence advancement, JSON store and file lock |
 | `src/theme.rs` | Dark theme, icon painting, shared widgets such as priority flags |
 | `src/detail.rs` | Detail panel, `eframe::App::update` layout and shortcuts |
@@ -191,7 +193,7 @@ Main dependencies: `eframe` / `egui` 0.31 (glow backend), `chrono`, `serde` / `s
 cargo test
 ```
 
-All 28 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, search ranking and rendering, and the context menu.
+All 32 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, inbox drag reordering, search ranking and rendering, and the context menu.
 
 ### Development notes
 

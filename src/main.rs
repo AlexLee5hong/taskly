@@ -96,6 +96,8 @@ struct App {
     rename: String,
     menu: task_menu::MenuState,
     search: search::Search,
+    /// 当前拖拽任务及鼠标按下起点；独立于 egui 控件 drag_started 状态。
+    drag: Option<(Id, Pos2)>,
 }
 fn stamp(d: Option<NaiveDateTime>) -> String {
     d.map(|x| x.format(FMT).to_string()).unwrap_or_default()
@@ -161,6 +163,7 @@ impl App {
             rename: String::new(),
             menu: Default::default(),
             search: Default::default(),
+            drag: None,
         }
     }
     fn select(&mut self, id: Id) {
@@ -386,19 +389,21 @@ impl App {
                 ui.colored_label(DIM, "这里还没有任务");
             });
         }
+        // 收集箱和清单是「手动排序」的容器，允许拖拽调整上下位置。
+        let sortable = matches!(self.view, View::Inbox | View::List(_));
         ScrollArea::vertical().id_salt("rows").show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.;
-            self.rows(ui, ids, now);
+            self.rows(ui, ids, now, sortable);
             if !completed.is_empty() {
                 ui.add_space(10.);
                 CollapsingHeader::new(format!("已完成   {}", completed.len()))
                     .id_salt("finished")
                     .default_open(true)
-                    .show_unindented(ui, |ui| self.rows(ui, completed, now));
+                    .show_unindented(ui, |ui| self.rows(ui, completed, now, false));
             }
         });
     }
-    fn rows(&mut self, ui: &mut Ui, ids: Vec<Id>, now: NaiveDateTime) {
+    fn rows(&mut self, ui: &mut Ui, ids: Vec<Id>, now: NaiveDateTime, sortable: bool) {
         let mut ids = ids;
         let pinned: BTreeSet<_> = self
             .data
@@ -408,11 +413,14 @@ impl App {
             .map(|t| t.id)
             .collect();
         ids.sort_by_key(|id| !pinned.contains(id));
+        let mut layout = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(t) = self.data.get(id) {
-                let (toggle, open, response) = ui
-                    .push_id(id, |ui| task_row(ui, t, self.selected == id, now))
-                    .inner;
+                let out = ui.push_id(id, |ui| {
+                    task_row(ui, t, self.selected == id, now, sortable)
+                });
+                let (toggle, open, response) = out.inner;
+                layout.push((id, out.response.rect));
                 self.task_menu(response, id, now);
                 if toggle {
                     self.data.toggle(id, now);
@@ -422,5 +430,96 @@ impl App {
                 }
             }
         }
+        if sortable {
+            self.reorder(ui, &layout);
+        } else {
+            self.drag = None;
+        }
     }
+    /// 直接跟踪鼠标按下起点与按钮状态，不依赖 egui 控件间的 drag sense 竞争。
+    fn reorder(&mut self, ui: &mut Ui, layout: &[(Id, Rect)]) {
+        let (pressed, down, released, pointer) = ui.input(|i| (
+            i.pointer.button_pressed(PointerButton::Primary),
+            i.pointer.button_down(PointerButton::Primary),
+            i.pointer.button_released(PointerButton::Primary),
+            i.pointer.interact_pos(),
+        ));
+        if pressed {
+            if let Some(pos) = pointer {
+                self.drag = layout
+                    .iter()
+                    .find(|(_, rect)| rect.contains(pos))
+                    .map(|(id, _)| (*id, pos));
+            }
+        }
+        let Some((id, origin)) = self.drag else {
+            return;
+        };
+        if self.data.get(id).is_none() {
+            self.drag = None;
+            return;
+        }
+        let moved = pointer.is_some_and(|p| p.distance(origin) >= 6.);
+        if !moved {
+            if released || !down {
+                self.drag = None;
+            }
+            return;
+        }
+        if let Some(p) = pointer {
+            let pinned = self.data.get(id).is_some_and(|t| t.pinned);
+            let group: Vec<(Id, Rect)> = layout
+                .iter()
+                .filter(|(tid, _)| self.data.get(*tid).is_some_and(|t| t.pinned == pinned))
+                .copied()
+                .collect();
+            let me = group.iter().position(|(x, _)| *x == id).unwrap_or(0);
+            let slot = drop_slot(&group, p.y);
+            let still = slot == me || slot == me + 1;
+            if !still {
+                let y = if slot == 0 {
+                    group.first().map(|r| r.1.top())
+                } else if slot >= group.len() {
+                    group.last().map(|r| r.1.bottom())
+                } else {
+                    group.get(slot).map(|r| r.1.top())
+                };
+                if let Some(y) = y {
+                    let area = ui.min_rect();
+                    ui.painter()
+                        .hline(area.left()..=area.right(), y, Stroke::new(2_f32, BLUE));
+                    ui.painter()
+                        .circle_filled(pos2(area.left() + 3., y), 3., BLUE);
+                }
+            }
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            if let Some(t) = self.data.get(id) {
+                boards::drag_ghost(ui, t, p);
+            }
+            if released {
+                let inside = layout
+                    .first()
+                    .is_some_and(|r| p.x >= r.1.left() - 4. && p.x <= r.1.right() + 4.);
+                if inside && !still {
+                    let anchor = group
+                        .get(slot)
+                        .map(|r| (r.0, false))
+                        .or(group.last().map(|r| (r.0, true)));
+                    if let Some((anchor, after)) = anchor {
+                        self.data.place(id, anchor, after);
+                    }
+                }
+                self.drag = None;
+            }
+        } else if released || !down {
+            self.drag = None;
+        }
+    }
+}
+
+/// 指针落在行列表的哪个插入槽位：第一行「中线以上」之前，都不满足就是末尾。
+fn drop_slot(rows: &[(Id, Rect)], y: f32) -> usize {
+    rows.iter()
+        .position(|(_, r)| y < r.center().y)
+        .unwrap_or(rows.len())
 }

@@ -50,7 +50,16 @@ impl App {
             }
         }
         let t = self.data.edit(id);
-        ui.heading(RichText::new(&t.title).strong());
+        let title = ui.add(
+            TextEdit::singleline(&mut t.title)
+                .font(TextStyle::Heading)
+                .desired_width(f32::INFINITY)
+                .hint_text("任务标题"),
+        );
+        // 标题不允许留空：失焦时若被清空，回退到进入详情页时的原标题。
+        if title.lost_focus() && t.title.trim().is_empty() {
+            t.title = old.title.clone();
+        }
         rich_notes::editor(ui, t, &self.db);
         ui.separator();
         ui.strong(format!("子任务   ·   当前第 {depth} 层"));

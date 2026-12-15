@@ -178,12 +178,13 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
     }
 }
 
-/// 优先级对应的旗子颜色：无 / 低 / 中 / 高
+/// 优先级对应的旗子颜色：无 / 低 / 中 / 高，与四象限同色：
+/// 高 = 重要且紧急·红，中 = 重要不紧急·黄，低 = 不重要但紧急·蓝，无 = 不重要不紧急·绿
 pub(super) const FLAG_COLORS: [Color32; 4] = [
-    Color32::from_gray(127),
-    BLUE,
-    Color32::from_rgb(241, 179, 63),
-    RED,
+    Color32::from_rgb(61, 205, 167), // 无：不重要不紧急（对应四象限第四格）
+    BLUE,                            // 低：不重要但紧急（对应四象限第三格）
+    Color32::from_rgb(246, 190, 76), // 中：重要不紧急（对应四象限第二格）
+    RED,                             // 高：重要且紧急（对应四象限第一格）
 ];
 
 /// 一排单选的彩色小旗子（无 / 低 / 中 / 高），选中的旗子带背景高亮。
@@ -374,9 +375,9 @@ pub(super) fn task_row(
     }
     p.hline(r.x_range(), r.bottom(), Stroke::new(1_f32, LINE));
     let color = [
-        Color32::from_gray(127),
+        Color32::from_rgb(61, 205, 167),
         BLUE,
-        Color32::from_rgb(241, 179, 63),
+        Color32::from_rgb(246, 190, 76),
         RED,
     ][t.priority];
     let b = Rect::from_center_size(c, vec2(13., 13.));

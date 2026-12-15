@@ -60,6 +60,74 @@ pub struct Task {
     #[serde(default)]
     pub focus_minutes: u32,
 }
+/// 一条专注记录：番茄倒计时或正计时跑完 / 提前结束都会落一条。
+#[derive(Default, Clone, Serialize, Deserialize, PartialEq, Debug)]
+pub struct Session {
+    pub id: Id,
+    /// 关联任务；0 表示没有关联任务。
+    pub task: Id,
+    pub start: NaiveDateTime,
+    /// 实际专注的秒数。
+    pub secs: u32,
+    /// 番茄计时（倒计时）还是正计时。
+    #[serde(default)]
+    pub pomodoro: bool,
+    /// 是否完整跑完当前阶段（提前点结束为 false）。
+    #[serde(default)]
+    pub complete: bool,
+}
+/// 番茄专注的时长设置，随数据一起保存。
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+pub struct FocusSettings {
+    pub focus: u32,
+    pub rest: u32,
+    pub long_rest: u32,
+    /// 每完成几个番茄进入一次长休息。
+    pub long_every: u32,
+    /// 番茄完成后是否自动开始休息。
+    pub auto_rest: bool,
+}
+impl Default for FocusSettings {
+    fn default() -> Self {
+        Self {
+            focus: 25,
+            rest: 5,
+            long_rest: 15,
+            long_every: 4,
+            auto_rest: true,
+        }
+    }
+}
+/// 专注页右上角概览用的汇总。
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub struct Stats {
+    pub today_pomodoros: usize,
+    pub today_secs: u64,
+    pub total_pomodoros: usize,
+    pub total_secs: u64,
+}
+/// 概览里的时长写法：0m / 45s / 25m / 23h 34m。
+pub fn clock(secs: u64) -> String {
+    let (h, m) = (secs / 3600, secs % 3600 / 60);
+    if h > 0 {
+        format!("{h}h {m}m")
+    } else if m > 0 {
+        format!("{m}m")
+    } else if secs > 0 {
+        format!("{secs}s")
+    } else {
+        "0m".into()
+    }
+}
+/// 圆环里的倒计时写法：25:00，超过一小时补上小时位。
+pub fn mmss(secs: u32) -> String {
+    let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
 pub const REPEAT: [&str; 12] = [
     "不重复",
     "每天",
@@ -80,6 +148,10 @@ pub struct Data {
     seq: Id,
     pub lists: Vec<String>,
     pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub sessions: Vec<Session>,
+    #[serde(default)]
+    pub focus: FocusSettings,
 }
 #[derive(Clone, PartialEq, Debug, Default)]
 pub enum View {
@@ -89,6 +161,7 @@ pub enum View {
     Week,
     Calendar,
     Matrix,
+    Focus,
     All,
     Done,
     Abandoned,
@@ -104,6 +177,7 @@ impl View {
             Self::Week => "最近七天",
             Self::Calendar => "日历",
             Self::Matrix => "四象限",
+            Self::Focus => "番茄专注",
             Self::All => "全部待办",
             Self::Done => "已完成",
             Self::Abandoned => "已放弃",
@@ -135,7 +209,7 @@ impl Task {
             View::Calendar => first
                 .zip(last)
                 .is_some_and(|(a, b)| a <= today && today <= b),
-            View::Done | View::Abandoned | View::Notes => false,
+            View::Done | View::Abandoned | View::Notes | View::Focus => false,
             View::Inbox => self.list.is_empty(),
             View::List(s) => *s == self.list,
             View::Tag(s) => self.labels().any(|x| x == s),
@@ -192,6 +266,26 @@ impl Task {
     }
 }
 impl Data {
+    pub fn log(&mut self, mut s: Session) -> Id {
+        self.seq += 1;
+        s.id = self.seq;
+        let id = s.id;
+        self.sessions.push(s);
+        id
+    }
+    /// 番茄只统计完整跑完的番茄；专注时长把正计时和提前结束的都算进去。
+    pub fn stats(&self, today: NaiveDate) -> Stats {
+        let mut out = Stats::default();
+        for s in &self.sessions {
+            out.total_secs += u64::from(s.secs);
+            out.total_pomodoros += usize::from(s.pomodoro && s.complete);
+            if s.start.date() == today {
+                out.today_secs += u64::from(s.secs);
+                out.today_pomodoros += usize::from(s.pomodoro && s.complete);
+            }
+        }
+        out
+    }
     pub fn get(&self, id: Id) -> Option<&Task> {
         self.tasks.iter().find(|t| t.id == id)
     }

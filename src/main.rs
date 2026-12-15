@@ -3,6 +3,7 @@ mod boards;
 #[cfg(windows)]
 mod desktop_alert;
 mod detail;
+mod focus;
 mod rich_notes;
 mod schedule;
 mod search;
@@ -96,8 +97,16 @@ struct App {
     rename: String,
     menu: task_menu::MenuState,
     search: search::Search,
+    /// 番茄专注页的计时状态（记录本身存在 data.sessions 里）。
+    focus: focus::Timer,
     /// 当前拖拽任务及鼠标按下起点；独立于 egui 控件 drag_started 状态。
     drag: Option<(Id, Pos2)>,
+    /// 四象限里正在拖拽的任务与按下起点，跨帧保存到松手为止。
+    matrix_drag: Option<(Id, Pos2)>,
+    /// 四个象限各自的「添加任务」输入草稿。
+    matrix_drafts: [String; 4],
+    /// 四象限是否显示各象限顶部的快捷新增输入框，默认关闭。
+    matrix_show_add: bool,
 }
 fn stamp(d: Option<NaiveDateTime>) -> String {
     d.map(|x| x.format(FMT).to_string()).unwrap_or_default()
@@ -163,7 +172,11 @@ impl App {
             rename: String::new(),
             menu: Default::default(),
             search: Default::default(),
+            focus: Default::default(),
             drag: None,
+            matrix_drag: None,
+            matrix_drafts: Default::default(),
+            matrix_show_add: false,
         }
     }
     fn select(&mut self, id: Id) {
@@ -267,9 +280,14 @@ impl App {
         }
     }
     fn center(&mut self, ui: &mut Ui, now: NaiveDateTime) {
+        if self.view != View::Matrix {
+            // 离开四象限时丢掉跨帧的拖拽状态，避免回到该视图时残留一个幽灵。
+            self.matrix_drag = None;
+        }
         match self.view {
             View::Calendar => return self.calendar_view(ui, now),
             View::Matrix => return self.matrix(ui, now),
+            View::Focus => return self.focus_view(ui, now),
             _ => {}
         }
         let today = now.date();
@@ -390,20 +408,33 @@ impl App {
             });
         }
         // 收集箱和清单是「手动排序」的容器，允许拖拽调整上下位置。
-        let sortable = matches!(self.view, View::Inbox | View::List(_));
+        let mode = if matches!(self.view, View::Inbox | View::List(_)) {
+            RowMode::Sortable
+        } else {
+            RowMode::Plain
+        };
         ScrollArea::vertical().id_salt("rows").show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.;
-            self.rows(ui, ids, now, sortable);
+            self.rows(ui, ids, now, mode);
             if !completed.is_empty() {
                 ui.add_space(10.);
                 CollapsingHeader::new(format!("已完成   {}", completed.len()))
                     .id_salt("finished")
                     .default_open(true)
-                    .show_unindented(ui, |ui| self.rows(ui, completed, now, false));
+                    .show_unindented(ui, |ui| {
+                        self.rows(ui, completed, now, RowMode::Plain);
+                    });
             }
         });
     }
-    fn rows(&mut self, ui: &mut Ui, ids: Vec<Id>, now: NaiveDateTime, sortable: bool) {
+    /// 渲染任务行，返回每行在屏幕上的矩形（四象限拖拽用它做起点 / 落点判定）。
+    fn rows(
+        &mut self,
+        ui: &mut Ui,
+        ids: Vec<Id>,
+        now: NaiveDateTime,
+        mode: RowMode,
+    ) -> Vec<(Id, Rect)> {
         let mut ids = ids;
         let pinned: BTreeSet<_> = self
             .data
@@ -417,7 +448,7 @@ impl App {
         for id in ids {
             if let Some(t) = self.data.get(id) {
                 let out = ui.push_id(id, |ui| {
-                    task_row(ui, t, self.selected == id, now, sortable)
+                    task_row(ui, t, self.selected == id, now, mode)
                 });
                 let (toggle, open, response) = out.inner;
                 layout.push((id, out.response.rect));
@@ -430,11 +461,12 @@ impl App {
                 }
             }
         }
-        if sortable {
+        if mode == RowMode::Sortable {
             self.reorder(ui, &layout);
         } else {
             self.drag = None;
         }
+        layout
     }
     /// 直接跟踪鼠标按下起点与按钮状态，不依赖 egui 控件间的 drag sense 竞争。
     fn reorder(&mut self, ui: &mut Ui, layout: &[(Id, Rect)]) {

@@ -125,6 +125,8 @@ impl eframe::App for App {
             self.search.open_now();
         }
         let before = self.data.clone();
+        // 专注计时在整页之外也要继续推进：回到列表干活时番茄照样跑完、照样落记录。
+        self.focus.tick(&mut self.data, ctx, now);
         if !self.error.is_empty() {
             TopBottomPanel::top("error").show(ctx, |ui| {
                 ui.colored_label(RED, &self.error);
@@ -177,6 +179,7 @@ impl eframe::App for App {
                     View::Today,
                     View::Week,
                     View::Inbox,
+                    View::Focus,
                     View::Done,
                 ] {
                     let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
@@ -199,9 +202,49 @@ impl eframe::App for App {
                         self.select(0);
                     }
                 }
+                // 计时进行中：图标栏底部留一圈进度，点它回到番茄专注页。
+                if !self.focus.idle() {
+                    let (mins, frac, accent, hint) = self.focus.chip();
+                    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+                        let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
+                        if self.view == View::Focus || res.hovered() {
+                            ui.painter().rect_filled(r, 7., Color32::from_gray(58));
+                        }
+                        let c = r.center();
+                        let rad = 11.5;
+                        let p = ui.painter();
+                        p.circle_stroke(c, rad, Stroke::new(2_f32, Color32::from_gray(62)));
+                        if frac > 0.001 {
+                            let n = ((frac * 60.).ceil() as usize).max(2);
+                            let pts: Vec<Pos2> = (0..=n)
+                                .map(|i| {
+                                    let a = -std::f32::consts::FRAC_PI_2
+                                        + frac * std::f32::consts::TAU * i as f32 / n as f32;
+                                    c + vec2(a.cos(), a.sin()) * rad
+                                })
+                                .collect();
+                            p.add(Shape::line(pts, Stroke::new(2.2_f32, accent)));
+                        }
+                        p.text(
+                            c,
+                            Align2::CENTER_CENTER,
+                            mins.to_string(),
+                            FontId::proportional(10.5),
+                            INK,
+                        );
+                        if res
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            self.view = View::Focus;
+                        }
+                    });
+                }
             });
-        let board = matches!(self.view, View::Calendar | View::Matrix);
-        if !board {
+        // 日历、四象限和番茄专注都是整页视图：收起导航栏，把宽度让给内容。
+        let full = matches!(self.view, View::Calendar | View::Matrix | View::Focus);
+        if !full {
             SidePanel::left("nav")
                 .default_width(196.)
                 .width_range(175.0..=245.)
@@ -214,13 +257,21 @@ impl eframe::App for App {
                     ScrollArea::vertical().show(ui, |ui| self.sidebar(ui, now.date()));
                 });
         }
-        if !board || self.data.get(self.selected).is_some() {
+        // 专注页自己占满整个宽度，不弹详情面板；日历时只有选中任务才展开。
+        let detail = match self.view {
+            View::Focus => false,
+            View::Calendar | View::Matrix => self.data.get(self.selected).is_some(),
+            _ => true,
+        };
+        if detail {
             SidePanel::right("edit")
                 .default_width(393.)
                 .width_range(355.0..=470.)
                 .frame(panel([26, 26, 26]))
                 .show(ctx, |ui| {
-                    if board && ui.button("关闭详情").clicked() {
+                    if matches!(self.view, View::Calendar | View::Matrix)
+                        && ui.button("关闭详情").clicked()
+                    {
                         self.select(0);
                         return;
                     }

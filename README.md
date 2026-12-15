@@ -15,16 +15,17 @@ A local-first desktop task manager built with Rust and eframe/egui — inbox, li
 - **三栏布局**：44px 图标栏 + 视图导航 + 任务列表 + 详情面板，炭黑深色主题。
 - **智能视图**：收集箱、今天、最近七天、全部待办、已完成、已放弃、笔记，外加自定义清单和标签导航，全部带实时计数。
 - **日历**：月 / 周 / 日三种视图，任务条目可直接**拖拽改期**（保留原时间跨度与时分）。
-- **四象限**：按「重要 × 紧急」自动归类，支持置顶与隐藏已完成。
+- **四象限**：按「重要 × 紧急」自动归类，支持置顶与隐藏已完成；右上角勾选「显示新增」后，每个象限顶部会显示快捷输入框，可**直接输入标题、回车新建任务**，自动带上该象限的优先级与到期日（重要 → 中优先级，不重要 → 低优先级；紧急 → 今天到期，不紧急 → 七天后到期），默认不勾选；把任务**拖到另一个象限**即按目标象限改判，改日期时整体平移、保留原有跨度。
+- **番茄专注**：左侧图标栏或任务右键进入的整页专注：番茄倒计时 / 正计时两种模式、圆环进度、休息与长休息节奏（默认 25 / 5 / 15 分钟，每 4 个番茄一次长休息，可自定义）；右侧概览汇总今日与累计番茄数、专注时长，专注记录按日期分组，点击回到任务、右键删除，不足 1 分钟的误触不落记录；设置随数据一起保存。计时不依赖当前页面，回到列表继续干活时图标栏底部会留一圈进度，点它即可回到专注页。
 - **任务编辑**：标题、图文描述（支持粘贴截图 `Ctrl+V`、链接可点击）、便签、多级子任务（最多 5 层）、4 级优先级彩色旗子、标签、所属清单。
 - **手动排序**：收集箱与自定义清单里的任务可按住拖动调整上下位置（子任务跟着父任务一起走），顺序随即写入数据文件；置顶任务仍固定在最前。
 - **时间与提醒**：开始 / 截止时间、全天任务、提前 0～1440 分钟提醒、持续提醒、稍后提醒（Snooze）。
 - **重复规则 12 档**：不重复、每天、工作日、每周、每月、每年、工作日（含调休）、休息日（含节假日）、农历每月、农历每年、艾宾浩斯记忆法、自定义间隔；结束条件支持「永不 / 按日期 / 按次数」。完成任务后自动生成下一期并重置提醒状态。
 - **Windows 原生提醒**：独立线程 + 屏幕右下角置顶窗口，不依赖主窗口是否重绘，可「查看 / 延后 / 确认」。
 - **全局搜索**（`Ctrl+K` / `Ctrl+F`）：按「全部 / 待办 / 完成 / 归档」过滤，结果按任务 / 笔记 / 清单 / 标签分组，支持 `↑` `↓` 选择、`Enter` 打开、`Esc` 关闭，命中词高亮。
-- **右键菜单**：日期、优先级、添加 / 关联子任务、移动到清单、标签、专注计时、复制任务链接（`taskly://task/ID`）、置顶、转为便签 / 笔记、放弃、删除。
+- **右键菜单**：日期、优先级、添加 / 关联子任务、移动到清单、标签、开始专注（跳转番茄专注页）、复制任务链接（`taskly://task/ID`）、置顶、转为便签 / 笔记、放弃、删除。
 - **本地优先**：单文件 JSON 存储 + 文件锁保证单实例，写入走「临时文件 + 原子重命名」，强杀进程也不丢数据。
-- **低占用**：release 配置 `opt-level="z"` + LTO + `strip`，可执行文件约 4.4 MB；字体用 mmap 零拷贝共享，截图纹理按帧回收，空闲内存约 96 MB（其中约 80 MB 是 OpenGL 驱动本身）。
+- **低占用**：release 配置 `opt-level="z"` + LTO + `strip`，可执行文件约 4.7 MB；字体用 mmap 零拷贝共享，截图纹理按帧回收，空闲内存约 96 MB（其中约 80 MB 是 OpenGL 驱动本身）。
 
 ### 截图
 
@@ -56,7 +57,7 @@ cargo run --release
 | 单实例锁 | `%LOCALAPPDATA%\Taskly\taskly.lock` |
 
 - 备份：退出应用后复制 `taskly.json` 即可。
-- 格式：UTF-8 JSON（`Data { seq, lists, tasks }`），字段做了 `#[serde(default)]` 兼容，旧数据可直接读取。
+- 格式：UTF-8 JSON（`Data { seq, lists, tasks, sessions, focus }`），字段做了 `#[serde(default)]` 兼容，旧数据可直接读取（专注记录与设置缺省为空 / 25 分钟）。
 - 同时只允许运行一个实例（文件锁），避免并发写坏数据。
 
 ### 快捷键
@@ -78,8 +79,9 @@ cargo run --release
 | `src/theme.rs` | 深色主题、图标绘制、优先级旗子等共享控件 |
 | `src/detail.rs` | 右侧详情面板、`eframe::App::update` 布局与快捷键 |
 | `src/schedule.rs` | 日期 / 时间 / 重复规则弹窗，农历与调休判定 |
-| `src/boards.rs` | 日历（月 / 周 / 日、拖拽改期）与四象限视图 |
-| `src/task_menu.rs` | 任务右键菜单、专注计时 |
+| `src/boards.rs` | 日历（月 / 周 / 日、拖拽改期）与四象限视图（象限内新建任务、拖拽改判象限） |
+| `src/focus.rs` | 番茄专注页：番茄 / 正计时、休息节奏、概览统计与专注记录 |
+| `src/task_menu.rs` | 任务右键菜单 |
 | `src/search.rs` | 全局搜索：匹配排序、过滤、分组、键盘导航 |
 | `src/rich_notes.rs` | 图文描述与便签编辑器（链接识别、PNG 图片块、纹理缓存） |
 | `src/desktop_alert.rs` | Windows 原生提醒窗口（独立线程 + Win32 消息循环） |
@@ -93,7 +95,7 @@ cargo run --release
 cargo test
 ```
 
-当前 32 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、收集箱拖拽排序、搜索排序与渲染、右键菜单等。
+当前 44 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、四象限拖拽改判与象限内新建任务、收集箱拖拽排序、搜索排序与渲染、右键菜单、番茄完成与长休息节奏、专注统计与时长格式、专注页渲染与开始按钮等。
 
 ### 开发说明
 
@@ -115,16 +117,17 @@ cargo test
 - **Three-pane layout**: icon rail, navigation, task list and detail panel, in a charcoal dark theme.
 - **Smart views**: Inbox, Today, Next 7 Days, All, Completed, Abandoned, Notes, plus custom lists and tags — all with live counts.
 - **Calendar**: month / week / day views with **drag-and-drop rescheduling** that preserves duration and time of day.
-- **Eisenhower matrix**: automatic importance × urgency quadrants, pinned tasks and optional hiding of completed items.
+- **Eisenhower matrix**: automatic importance × urgency quadrants, pinned tasks and optional hiding of completed items. Tick "显示新增" (Show add) at the top right to reveal an inline input in each quadrant — type a title and press Enter to create the task with that quadrant's priority and due date (important → medium priority, unimportant → low; urgent → due today, non-urgent → due in seven days). Hidden by default.
+- **Pomodoro focus**: a full-width focus page reached from the icon rail or a task's context menu, with a pomodoro countdown and a stopwatch, a progress ring, and a rest / long-rest rhythm (25 / 5 / 15 minutes by default, a long rest every 4 pomodoros, all configurable). The side panel summarises today's and all-time pomodoro counts and focus time, lists sessions grouped by day — click one to jump back to its task, right-click to delete — and ignores accidental starts under one minute. Settings are saved with your data. The timer keeps running outside the page; a small progress ring at the bottom of the icon rail brings you back.
 - **Rich tasks**: title, rich description (paste screenshots with `Ctrl+V`, clickable links), sticky notes, up to 5 levels of subtasks, 4 priority levels shown as colored flags, tags and list membership.
 - **Manual ordering**: tasks in the inbox and custom lists can be dragged up and down (subtasks travel with their parent) and the order is saved with the data; pinned tasks stay on top.
 - **Dates and reminders**: start / due times, all-day tasks, reminders 0–1440 minutes ahead, persistent alerts and snooze.
 - **12 repeat rules**: none, daily, weekdays, weekly, monthly, yearly, workdays with Chinese holiday adjustments, rest days with public holidays, lunar monthly, lunar yearly, Ebbinghaus review schedule, and custom intervals. Each rule can end never / on a date / after N occurrences. Completing a task schedules the next occurrence and resets its alert state.
 - **Native Windows reminders**: a dedicated thread and a top-most window in the bottom-right corner, independent of main-window repaints, with View / Snooze / Dismiss actions.
 - **Global search** (`Ctrl+K` / `Ctrl+F`): filters for all / todo / done / archived, grouped results for tasks, notes, lists and tags, keyboard navigation (`↑` `↓`, `Enter`, `Esc`) and match highlighting.
-- **Context menu**: dates, priority, subtasks, move to list, tags, focus timer, copy task link (`taskly://task/ID`), pin, convert to note, abandon, delete.
+- **Context menu**: dates, priority, subtasks, move to list, tags, start focusing (opens the pomodoro page), copy task link (`taskly://task/ID`), pin, convert to note, abandon, delete.
 - **Local-first storage**: a single JSON file guarded by a file lock (single instance), written via temp file + atomic rename, so even a hard kill won't corrupt data.
-- **Small footprint**: release build with `opt-level="z"`, LTO and `strip` produces a ~4.4 MB executable; fonts are memory-mapped with zero copy, screenshot textures are recycled per frame, and idle memory is ~96 MB (about 80 MB of which is the OpenGL driver itself).
+- **Small footprint**: release build with `opt-level="z"`, LTO and `strip` produces a ~4.7 MB executable; fonts are memory-mapped with zero copy, screenshot textures are recycled per frame, and idle memory is ~96 MB (about 80 MB of which is the OpenGL driver itself).
 
 ### Screenshots
 
@@ -156,7 +159,7 @@ Build output: `target/release/taskly.exe`.
 | Single-instance lock | `%LOCALAPPDATA%\Taskly\taskly.lock` |
 
 - Backup: quit the app and copy `taskly.json`.
-- Format: UTF-8 JSON (`Data { seq, lists, tasks }`) with `#[serde(default)]` on newer fields, so older files load fine.
+- Format: UTF-8 JSON (`Data { seq, lists, tasks, sessions, focus }`) with `#[serde(default)]` on newer fields, so older files load fine (missing sessions start empty and focus settings default to 25 minutes).
 - Only one instance can run at a time (file lock), preventing concurrent writes.
 
 ### Keyboard shortcuts
@@ -178,8 +181,9 @@ Build output: `target/release/taskly.exe`.
 | `src/theme.rs` | Dark theme, icon painting, shared widgets such as priority flags |
 | `src/detail.rs` | Detail panel, `eframe::App::update` layout and shortcuts |
 | `src/schedule.rs` | Date / time / repeat pickers, lunar calendar and Chinese holiday handling |
-| `src/boards.rs` | Calendar (month / week / day, drag rescheduling) and Eisenhower matrix |
-| `src/task_menu.rs` | Task context menu and focus timer |
+| `src/boards.rs` | Calendar (month / week / day, drag rescheduling) and Eisenhower matrix (in-quadrant task creation, drag reassignment) |
+| `src/focus.rs` | Pomodoro page: countdown / stopwatch, rest rhythm, overview stats and session log |
+| `src/task_menu.rs` | Task context menu |
 | `src/search.rs` | Global search: ranking, filters, grouping, keyboard navigation |
 | `src/rich_notes.rs` | Rich description and note editor (links, PNG image blocks, texture cache) |
 | `src/desktop_alert.rs` | Native Windows reminder window (dedicated thread + Win32 message loop) |
@@ -193,7 +197,7 @@ Main dependencies: `eframe` / `egui` 0.31 (glow backend), `chrono`, `serde` / `s
 cargo test
 ```
 
-All 32 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, inbox drag reordering, search ranking and rendering, and the context menu.
+All 44 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, quadrant drag reassignment and task creation inside a quadrant, inbox drag reordering, search ranking and rendering, the context menu, pomodoro completion and the long-rest rhythm, focus stats and duration formatting, and focus-page rendering with the start button.
 
 ### Development notes
 

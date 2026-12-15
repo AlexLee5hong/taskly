@@ -182,6 +182,215 @@ mod tests {
         std::fs::remove_file(path.with_extension("lock")).unwrap();
     }
     #[test]
+    fn drag_to_quadrant_rewrites_priority_and_dates() {
+        let path = std::env::temp_dir().join(format!("taskly-quadrant-{}.json", std::process::id()));
+        let (db, mut data) = open(&path).unwrap();
+        let now = read_date("2026-12-13 12:00").unwrap();
+        let id = data.add(Task {
+            title: "无日期任务".into(),
+            ..Default::default()
+        });
+        let mut app = App::new(db, data);
+        assert_eq!(classify(app.data.get(id).unwrap(), now).0, 3);
+        // 拖到「重要且紧急」：补中优先级，并把截止补到今天。
+        app.move_to_quadrant(id, 0, now);
+        let t = app.data.get(id).unwrap();
+        assert_eq!(t.priority, 2);
+        assert_eq!(stamp(t.due), "2026-12-13 23:59");
+        assert_eq!(classify(t, now).0, 0);
+        // 拖到「重要不紧急」：优先级已是中，只把日期推到一周后。
+        app.move_to_quadrant(id, 1, now);
+        let t = app.data.get(id).unwrap();
+        assert_eq!(t.priority, 2);
+        assert_eq!(stamp(t.due), "2026-12-20 23:59");
+        assert_eq!(classify(t, now).0, 1);
+        // 拖到「不重要但紧急」：降为低优先级，日期整体平移回今天，跨度不变。
+        let span = app.data.add(Task {
+            start: read_date("2026-12-18 08:00"),
+            due: read_date("2026-12-20 10:30"),
+            priority: 3,
+            notified: true,
+            snooze: read_date("2026-12-14 09:00"),
+            ..Default::default()
+        });
+        app.move_to_quadrant(span, 2, now);
+        let t = app.data.get(span).unwrap();
+        assert_eq!(t.priority, 1);
+        assert_eq!(stamp(t.start), "2026-12-11 08:00");
+        assert_eq!(stamp(t.due), "2026-12-13 10:30");
+        assert!(!t.notified && t.snooze.is_none());
+        // 已经在该象限时原样返回，不动任何字段。
+        app.move_to_quadrant(span, 2, now);
+        assert_eq!(app.data.get(span).unwrap().priority, 1);
+        assert_eq!(stamp(app.data.get(span).unwrap().due), "2026-12-13 10:30");
+        drop(app);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+    }
+    #[test]
+    fn drag_row_between_quadrants() {
+        let path = std::env::temp_dir().join(format!("taskly-matrix-{}.json", std::process::id()));
+        let (db, mut data) = open(&path).unwrap();
+        let now = read_date("2026-12-13 12:00").unwrap();
+        let id = data.add(Task {
+            title: "四象限拖拽".into(),
+            ..Default::default()
+        });
+        let mut app = App::new(db, data);
+        app.view = View::Matrix;
+        let ctx = Context::default();
+        configure(&ctx);
+        fn frame(app: &mut App, ctx: &Context, now: NaiveDateTime, events: Vec<Event>) -> FullOutput {
+            ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| app.center(ui, now));
+                },
+            )
+        }
+        fn press(pos: Pos2, pressed: bool) -> Event {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }
+        }
+        fn row(out: &FullOutput, title: &str) -> Pos2 {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == title => Some(t.pos + t.galley.size() * 0.5),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("四象限里找不到 {title}"))
+        }
+        // 四个象限背景是同款圆角方块，按左上角排序后就是 1~4 号。
+        fn quadrant(out: &FullOutput, n: usize) -> Pos2 {
+            let mut rects: Vec<Rect> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Rect(r)
+                        if r.fill == Color32::from_gray(35)
+                            && r.rect.width() > 100.
+                            && r.rect.height() > 100. =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(rects.len(), 4);
+            rects.sort_by(|a, b| {
+                (a.min.y, a.min.x)
+                    .partial_cmp(&(b.min.y, b.min.x))
+                    .unwrap()
+            });
+            rects[n].center()
+        }
+        let first = frame(&mut app, &ctx, now, vec![]);
+        let (from, to) = (row(&first, "四象限拖拽"), quadrant(&first, 0));
+        for events in [
+            vec![Event::PointerMoved(from), press(from, true)],
+            vec![Event::PointerMoved(from + vec2(0., 8.))],
+            vec![Event::PointerMoved(to)],
+            vec![press(to, false)],
+        ] {
+            frame(&mut app, &ctx, now, events);
+        }
+        let t = app.data.get(id).unwrap();
+        assert_eq!(t.priority, 2);
+        assert_eq!(stamp(t.due), "2026-12-13 23:59");
+        // 拖到四象限外面松手等于取消。
+        let moved = frame(&mut app, &ctx, now, vec![]);
+        let from = row(&moved, "四象限拖拽");
+        for events in [
+            vec![Event::PointerMoved(from), press(from, true)],
+            vec![Event::PointerMoved(from + vec2(0., 8.))],
+            vec![Event::PointerMoved(pos2(4., 4.))],
+            vec![press(pos2(4., 4.), false)],
+        ] {
+            frame(&mut app, &ctx, now, events);
+        }
+        assert_eq!(app.data.get(id).unwrap().priority, 2);
+        assert_eq!(stamp(app.data.get(id).unwrap().due), "2026-12-13 23:59");
+        assert!(app.matrix_drag.is_none());
+        drop(app);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+    }
+    #[test]
+    fn add_task_from_each_quadrant() {
+        let path = std::env::temp_dir().join(format!("taskly-add-quadrant-{}.json", std::process::id()));
+        let (db, data) = open(&path).unwrap();
+        let now = read_date("2026-12-15 12:00").unwrap();
+        let mut app = App::new(db, data);
+        for q in 0..4 {
+            app.matrix_drafts[q] = format!("象限{}任务", q + 1);
+            let draft = std::mem::take(&mut app.matrix_drafts[q]);
+            let id = app.add_to_quadrant(q, now, draft);
+            let t = app.data.get(id).unwrap();
+            assert_eq!(t.title, format!("象限{}任务", q + 1));
+            assert_eq!(t.priority, if q < 2 { 2 } else { 1 });
+            assert_eq!(
+                stamp(t.due),
+                if q.is_multiple_of(2) {
+                    "2026-12-15 23:59"
+                } else {
+                    "2026-12-22 23:59"
+                }
+            );
+            assert_eq!(classify(t, now).0, q);
+        }
+        assert_eq!(app.data.tasks.len(), 4);
+        drop(app);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+    }
+    #[test]
+    fn matrix_renders_add_inputs() {
+        let path = std::env::temp_dir().join(format!("taskly-matrix-input-{}.json", std::process::id()));
+        let (db, data) = open(&path).unwrap();
+        let mut app = App::new(db, data);
+        app.view = View::Matrix;
+        let ctx = Context::default();
+        configure(&ctx);
+        let frame = |app: &mut App| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| app.center(ui, read_date("2026-12-15 12:00").unwrap()));
+                },
+            )
+        };
+        let has = |out: &FullOutput, text: &str| {
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == text))
+        };
+        let out = frame(&mut app);
+        assert!(has(&out, "显示新增"), "右上角找不到「显示新增」选项");
+        for title in TITLES {
+            assert!(
+                !has(&out, &format!("添加任务，回车创建到「{title}」")),
+                "默认不应显示快捷新增输入框"
+            );
+        }
+        app.matrix_show_add = true;
+        let out = frame(&mut app);
+        for title in TITLES {
+            let hint = format!("添加任务，回车创建到「{title}」");
+            assert!(has(&out, &hint), "勾选后找不到输入框提示：{hint}");
+        }
+        drop(app);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+    }
+    #[test]
     fn move_task_keeps_span_and_clears_alert_state() {
         let path = std::env::temp_dir().join(format!("taskly-move-{}.json", std::process::id()));
         let (db, mut data) = open(&path).unwrap();
@@ -259,14 +468,24 @@ mod tests {
 }
 impl App {
     pub(super) fn matrix(&mut self, ui: &mut Ui, now: NaiveDateTime) {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.heading("四象限");
-            ui.label(
-                RichText::new("中、高优先级为重要 · 今天及以前到期为紧急")
-                    .small()
-                    .color(DIM),
+            ui.add(
+                Label::new(
+                    RichText::new("中、高优先级为重要 · 今天及以前到期为紧急 · 拖到别的象限可改判")
+                        .small()
+                        .color(DIM),
+                )
+                .truncate(),
             )
-            .on_hover_text("没有截止时间时按开始时间判断。右键任务可修改优先级或日期。");
+            .on_hover_text(
+                "没有截止时间时按开始时间判断。右键任务可修改优先级或日期；\
+                 按住任务行拖到别的象限，会按目标象限调整优先级与日期。",
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.checkbox(&mut self.matrix_show_add, "显示新增")
+                    .on_hover_text("勾选后在各象限顶部显示快捷新增输入框");
+            });
         });
         let mut buckets: [[Vec<Id>; 6]; 4] = Default::default();
         let mut tasks: Vec<_> = self
@@ -282,10 +501,27 @@ impl App {
         }
         let area = ui.available_rect_before_wrap();
         let half = area.size() * 0.5;
+        let pointer = ui.ctx().pointer_interact_pos();
+        let lifting = self.matrix_drag.is_some();
+        // 每行的屏幕矩形 + 所属象限；只保留落在卡片可视区内的部分，
+        // 否则被 ScrollArea 裁掉的「幻影行」会跨到邻格去接住鼠标。
+        let mut layout: Vec<(Id, Rect, usize)> = Vec::new();
+        let mut quads: Vec<(usize, Rect)> = Vec::with_capacity(4);
         for (q, groups) in buckets.into_iter().enumerate() {
             let origin = area.min + vec2((q % 2) as f32 * half.x, (q / 2) as f32 * half.y);
             let rect = Rect::from_min_size(origin, half).shrink(4.);
-            ui.painter().rect_filled(rect, 8., Color32::from_gray(35));
+            let hot = lifting && pointer.is_some_and(|p| rect.contains(p));
+            ui.painter()
+                .rect_filled(rect, 8., Color32::from_gray(if hot { 44 } else { 35 }));
+            if hot {
+                ui.painter().rect_stroke(
+                    rect,
+                    8.,
+                    Stroke::new(1.6_f32, COLORS[q]),
+                    StrokeKind::Inside,
+                );
+            }
+            quads.push((q, rect));
             let inner = rect.shrink(10.);
             let mut card = ui.new_child(UiBuilder::new().id_salt(("matrix", q)).max_rect(inner));
             card.set_clip_rect(inner.intersect(ui.clip_rect()));
@@ -298,6 +534,18 @@ impl App {
                 );
                 ui.colored_label(DIM, count.to_string());
             });
+            if self.matrix_show_add
+                && input(
+                    &mut card,
+                    &mut self.matrix_drafts[q],
+                    &format!("添加任务，回车创建到「{}」", TITLES[q]),
+                )
+            {
+                let title = self.matrix_drafts[q].trim().to_owned();
+                self.matrix_drafts[q].clear();
+                let id = self.add_to_quadrant(q, now, title);
+                self.select(id);
+            }
             ScrollArea::vertical()
                 .id_salt(("quadrant", q))
                 .auto_shrink([false, false])
@@ -314,10 +562,111 @@ impl App {
                             .default_open(g != 5)
                             .show_unindented(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 0.;
-                                self.rows(ui, ids, now, false);
+                                for (id, r) in self.rows(ui, ids, now, RowMode::Grab) {
+                                    let r = r.intersect(inner);
+                                    if r.height() > 1. {
+                                        layout.push((id, r, q));
+                                    }
+                                }
                             });
                     }
                 });
+        }
+        self.matrix_drop(ui, &layout, &quads, now);
+    }
+    /// 在指定象限新建任务：重要 → 中优先级，不重要 → 低优先级；
+    /// 紧急 → 今天到期，不紧急 → 七天后到期（与拖到该象限的改判规则一致）。
+    fn add_to_quadrant(&mut self, q: usize, now: NaiveDateTime, title: String) -> Id {
+        let important = q < 2;
+        let urgent = q.is_multiple_of(2);
+        let day = now.date() + Duration::days(if urgent { 0 } else { 7 });
+        let t = Task {
+            title,
+            priority: if important { 2 } else { 1 },
+            due: day.and_hms_opt(23, 59, 0),
+            ..Default::default()
+        };
+        debug_assert_eq!(classify(&t, now).0, q);
+        self.data.add(t)
+    }
+    /// 四象限拖拽：按住任务行拖过一段距离才算拖拽，松手时以指针所在象限为准。
+    /// 直接用原始指针状态跟踪（与列表排序同一套做法），不依赖控件的 drag sense。
+    fn matrix_drop(
+        &mut self,
+        ui: &mut Ui,
+        layout: &[(Id, Rect, usize)],
+        quads: &[(usize, Rect)],
+        now: NaiveDateTime,
+    ) {
+        let (pressed, down, released, pointer) = ui.input(|i| {
+            (
+                i.pointer.button_pressed(PointerButton::Primary),
+                i.pointer.button_down(PointerButton::Primary),
+                i.pointer.button_released(PointerButton::Primary),
+                i.pointer.interact_pos(),
+            )
+        });
+        if pressed {
+            if let Some(pos) = pointer {
+                self.matrix_drag = layout
+                    .iter()
+                    .find(|(_, rect, _)| rect.contains(pos))
+                    .map(|(id, _, _)| (*id, pos));
+            }
+        }
+        let Some((id, origin)) = self.matrix_drag else {
+            return;
+        };
+        if self.data.get(id).is_none() {
+            self.matrix_drag = None;
+            return;
+        }
+        // 差一点点就动的那点抖动仍按点击处理：没到 6px 就松手等于没拖。
+        if !pointer.is_some_and(|p| p.distance(origin) >= 6.) {
+            if released || !down {
+                self.matrix_drag = None;
+            }
+            return;
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if let (Some(pos), Some(t)) = (pointer, self.data.get(id)) {
+            drag_ghost(ui, t, pos);
+        }
+        if released {
+            if let Some(p) = pointer {
+                if let Some((q, _)) = quads.iter().find(|(_, rect)| rect.contains(p)) {
+                    self.move_to_quadrant(id, *q, now);
+                }
+            }
+            self.matrix_drag = None;
+        }
+    }
+    /// 拖到某个象限后反推优先级与日期：重要 → 中优先级，不重要 → 低优先级；
+    /// 紧急 → 截止挪到今天，不紧急 → 挪到七天后。只动目标象限要求变化的那个维度，
+    /// 挪日期时整体平移起止，保留任务原本的跨度（与日历改期一致）。
+    fn move_to_quadrant(&mut self, id: Id, q: usize, now: NaiveDateTime) {
+        let Some(t) = self.data.get(id) else { return };
+        if classify(t, now).0 == q {
+            return;
+        }
+        let important = q < 2;
+        let urgent = q.is_multiple_of(2);
+        let t = self.data.edit(id);
+        if important != (t.priority >= 2) {
+            t.priority = if important { 2 } else { 1 };
+        }
+        if urgent != t.due.or(t.start).is_some_and(|d| d.date() <= now.date()) {
+            let day = now.date() + Duration::days(if urgent { 0 } else { 7 });
+            match t.due.or(t.start) {
+                Some(base) => {
+                    let delta = day - base.date();
+                    t.start = t.start.map(|d| d + delta);
+                    t.due = t.due.map(|d| d + delta);
+                }
+                None => t.due = day.and_hms_opt(23, 59, 0),
+            }
+            t.snooze = None;
+            t.notified = false;
         }
     }
     fn events(&self, day: NaiveDate) -> Vec<Id> {
@@ -372,7 +721,9 @@ impl App {
             ));
             ScrollArea::vertical()
                 .id_salt(("agenda", d))
-                .show(ui, |ui| self.rows(ui, ids, now, false));
+                .show(ui, |ui| {
+                    self.rows(ui, ids, now, RowMode::Plain);
+                });
             return;
         }
         let (start, weeks) = grid(d, self.calendar.scale);

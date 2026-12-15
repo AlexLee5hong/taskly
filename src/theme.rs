@@ -6,6 +6,15 @@ pub(super) const ACTIVE: Color32 = Color32::from_gray(48);
 pub(super) const INK: Color32 = Color32::from_gray(224);
 pub(super) const LINE: Color32 = Color32::from_gray(40);
 
+/// 任务行的可拖拽形态：普通行不能拖；收集箱 / 清单按上下顺序拖；
+/// 四象限按「拖到别的象限改判轻重缓急」拖。
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum RowMode {
+    Plain,
+    Sortable,
+    Grab,
+}
+
 pub(super) fn configure(ctx: &Context) {
     ctx.set_visuals(Visuals::dark());
     ctx.style_mut(|s| {
@@ -48,6 +57,12 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
         );
     };
     match view {
+        View::Focus => {
+            p.circle_stroke(c, 6.4, stroke);
+            line(0., -8.8, 0., -7.2);
+            line(0., 0., 0., -4.);
+            line(0., 0., 2.9, 1.4);
+        }
         View::Today | View::Week => {
             square();
             line(-6., -2., 6., -2.);
@@ -230,8 +245,10 @@ pub(super) fn task_row(
     t: &Task,
     selected: bool,
     now: NaiveDateTime,
-    sortable: bool,
+    mode: RowMode,
 ) -> (bool, bool, Response) {
+    let sortable = mode == RowMode::Sortable;
+    let grab = mode != RowMode::Plain;
     let date = t.due.or(t.start);
     let mut meta = Vec::new();
     if t.pinned {
@@ -279,7 +296,7 @@ pub(super) fn task_row(
                 Sense::click()
             },
         )
-        .on_hover_cursor(if sortable {
+        .on_hover_cursor(if grab {
             CursorIcon::Grab
         } else {
             CursorIcon::PointingHand
@@ -295,7 +312,11 @@ pub(super) fn task_row(
                 Sense::click()
             },
         )
-        .on_hover_cursor(CursorIcon::PointingHand);
+        .on_hover_cursor(if grab {
+            CursorIcon::Grab
+        } else {
+            CursorIcon::PointingHand
+        });
     let p = ui.painter();
     if selected || row.hovered() || check.hovered() || grip_hover {
         p.rect_filled(r, 5., if selected { ACTIVE } else { HOVER });
@@ -369,6 +390,8 @@ pub(super) fn task_row(
     let mut hint = format!("{}\n{}", t.title, info);
     if sortable {
         hint.push_str("\n按住拖动可调整顺序");
+    } else if grab {
+        hint.push_str("\n按住拖到别的象限可改判轻重缓急");
     }
     row.on_hover_text(hint.trim());
     let toggle = check.clicked();

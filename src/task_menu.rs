@@ -1,6 +1,5 @@
 use super::*;
 use chrono::{Datelike, Duration};
-use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct MenuState {
@@ -12,7 +11,6 @@ pub(super) struct MenuState {
     date: String,
     minutes: u32,
     sticky: BTreeSet<Id>,
-    focus: Option<(Id, Instant, Option<u64>)>,
 }
 
 impl Task {
@@ -83,6 +81,7 @@ fn search(ui: &mut Ui, query: &mut String, hint: &str) {
 
 impl App {
     pub(super) fn task_menu(&mut self, response: Response, id: Id, now: NaiveDateTime) {
+        let mut start: Option<(focus::Mode, Option<u32>)> = None;
         if response.secondary_clicked() {
             let t = self.data.get(id).unwrap();
             let m = &mut self.menu;
@@ -235,11 +234,11 @@ impl App {
             ui.menu_button("#  标签", |ui| self.tag_menu(ui, id));
             ui.separator();
             ui.menu_button("开始专注", |ui| {
-                if item(ui, "开始番茄计时 · 25 分钟") {
-                    self.menu.focus = Some((id, Instant::now(), Some(1500)));
+                if item(ui, "番茄专注 · 25 分钟") {
+                    start = Some((focus::Mode::Pomodoro, None));
                 }
-                if item(ui, "开始正计时") {
-                    self.menu.focus = Some((id, Instant::now(), None));
+                if item(ui, "正计时") {
+                    start = Some((focus::Mode::Stopwatch, None));
                 }
                 ui.separator();
                 ui.label("预估时长（分钟）");
@@ -247,9 +246,8 @@ impl App {
                 if item(ui, "保存预估时长") {
                     self.data.edit(id).focus_minutes = self.menu.minutes;
                 }
-                if item(ui, "按此时长倒计时") {
-                    self.menu.focus =
-                        Some((id, Instant::now(), Some(u64::from(self.menu.minutes) * 60)));
+                if item(ui, "按此时长番茄专注") {
+                    start = Some((focus::Mode::Pomodoro, Some(self.menu.minutes)));
                 }
             });
             ui.separator();
@@ -281,6 +279,9 @@ impl App {
                 ui.close_menu();
             }
         });
+        if let Some((mode, minutes)) = start {
+            self.start_focus(id, mode, minutes);
+        }
     }
     fn set_day(&mut self, id: Id, day: Option<NaiveDate>) {
         let t = self.data.edit(id);
@@ -354,29 +355,6 @@ impl App {
                 self.menu.sticky.remove(&id);
             }
         }
-        if let Some((id, start, limit)) = self.menu.focus {
-            let Some(t) = self.data.get(id) else {
-                self.menu.focus = None;
-                return;
-            };
-            let elapsed = start.elapsed().as_secs();
-            let seconds = limit.map_or(elapsed, |n| n.saturating_sub(elapsed));
-            let finished = limit.is_some() && seconds == 0;
-            if !finished {
-                ctx.request_repaint_after(std::time::Duration::from_secs(1));
-            }
-            Window::new("专注").collapsible(false).show(ctx, |ui| {
-                ui.label(&t.title);
-                ui.heading(if finished {
-                    "专注完成".into()
-                } else {
-                    format!("{:02}:{:02}", seconds / 60, seconds % 60)
-                });
-                if ui.button("结束").clicked() {
-                    self.menu.focus = None;
-                }
-            });
-        }
     }
 }
 fn egui_id(id: Id) -> eframe::egui::Id {
@@ -431,7 +409,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    CentralPanel::default().show(ctx, |ui| app.rows(ui, vec![a, b], now, false));
+                    CentralPanel::default().show(ctx, |ui| app.rows(ui, vec![a, b], now, RowMode::Plain));
                 },
             )
         };

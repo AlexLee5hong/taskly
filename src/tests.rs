@@ -157,7 +157,7 @@ fn inbox_drag_reorders_rows() {
                 |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.;
-                        app.rows(ui, vec![a, b, c], now, true);
+                        app.rows(ui, vec![a, b, c], now, RowMode::Sortable);
                     });
                 },
             )
@@ -206,7 +206,7 @@ fn scroll_area_keeps_row_drag() {
                     CentralPanel::default().show(ctx, |ui| {
                         ScrollArea::vertical().id_salt("rows").show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 0.;
-                            app.rows(ui, ids.clone(), now, true);
+                            app.rows(ui, ids.clone(), now, RowMode::Sortable);
                         });
                     });
                 },
@@ -321,7 +321,7 @@ fn drag_from_grip_handle_reorders_rows() {
                 |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.;
-                        app.rows(ui, vec![a, b, c], now, true);
+                        app.rows(ui, vec![a, b, c], now, RowMode::Sortable);
                     });
                 },
             )
@@ -370,7 +370,7 @@ fn drag_from_checkbox_area_reorders_rows() {
                 |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.;
-                        app.rows(ui, vec![a, b, c], now, true);
+                        app.rows(ui, vec![a, b, c], now, RowMode::Sortable);
                     });
                 },
             )

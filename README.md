@@ -15,7 +15,7 @@ A local-first desktop task manager built with Rust and eframe/egui — inbox, li
 - **三栏布局**：44px 图标栏 + 视图导航 + 任务列表 + 详情面板，炭黑深色主题。
 - **智能视图**：收集箱、今天、最近七天、全部待办、已完成、已放弃、笔记，外加自定义清单和标签导航，全部带实时计数。
 - **日历**：月 / 周 / 日三种视图，任务条目可直接**拖拽改期**（保留原时间跨度与时分）。
-- **四象限**：按「重要 × 紧急」自动归类，支持置顶与隐藏已完成；右上角勾选「显示新增」后，每个象限顶部会显示快捷输入框，可**直接输入标题、回车新建任务**，自动带上该象限的优先级与到期日（重要 → 中优先级，不重要 → 低优先级；紧急 → 今天到期，不紧急 → 七天后到期），默认不勾选；把任务**拖到另一个象限**即按目标象限改判，改日期时整体平移、保留原有跨度。
+- **四象限**：按「重要 × 紧急」自动归类，支持置顶与隐藏已完成；右上角勾选「显示新增」后，每个象限顶部会显示快捷输入框，可**直接输入标题、回车新建任务**，自动带上该象限的重要程度与到期日（重要且紧急 → 高、重要不紧急 → 中、不重要但紧急 → 低、不重要不紧急 → 无；紧急 → 今天到期，不紧急 → 七天后到期），默认不勾选；把任务**拖到另一个象限**即按目标象限改判重要程度与日期，改日期时整体平移、保留原有跨度。
 - **番茄专注**：左侧图标栏或任务右键进入的整页专注：番茄倒计时 / 正计时两种模式、圆环进度、休息与长休息节奏（默认 25 / 5 / 15 分钟，每 4 个番茄一次长休息，可自定义）；右侧概览汇总今日与累计番茄数、专注时长，专注记录按日期分组，点击回到任务、右键删除，不足 1 分钟的误触不落记录；设置随数据一起保存。计时不依赖当前页面，回到列表继续干活时图标栏底部会留一圈进度，点它即可回到专注页。
 - **任务编辑**：标题、图文描述（支持粘贴截图 `Ctrl+V`、链接可点击）、便签、多级子任务（最多 5 层）、4 级优先级彩色旗子、标签、所属清单。
 - **手动排序**：收集箱与自定义清单里的任务可按住拖动调整上下位置（子任务跟着父任务一起走），顺序随即写入数据文件；置顶任务仍固定在最前。
@@ -117,7 +117,7 @@ cargo test
 - **Three-pane layout**: icon rail, navigation, task list and detail panel, in a charcoal dark theme.
 - **Smart views**: Inbox, Today, Next 7 Days, All, Completed, Abandoned, Notes, plus custom lists and tags — all with live counts.
 - **Calendar**: month / week / day views with **drag-and-drop rescheduling** that preserves duration and time of day.
-- **Eisenhower matrix**: automatic importance × urgency quadrants, pinned tasks and optional hiding of completed items. Tick "显示新增" (Show add) at the top right to reveal an inline input in each quadrant — type a title and press Enter to create the task with that quadrant's priority and due date (important → medium priority, unimportant → low; urgent → due today, non-urgent → due in seven days). Hidden by default.
+- **Eisenhower matrix**: automatic importance × urgency quadrants, pinned tasks and optional hiding of completed items. Tick "显示新增" (Show add) at the top right to reveal an inline input in each quadrant — type a title and press Enter to create the task with that quadrant's importance and due date (important & urgent → high, important & non-urgent → medium, unimportant & urgent → low, unimportant & non-urgent → none; urgent → due today, non-urgent → due in seven days). Hidden by default. Drag a task to another quadrant to reassign its importance and due date accordingly.
 - **Pomodoro focus**: a full-width focus page reached from the icon rail or a task's context menu, with a pomodoro countdown and a stopwatch, a progress ring, and a rest / long-rest rhythm (25 / 5 / 15 minutes by default, a long rest every 4 pomodoros, all configurable). The side panel summarises today's and all-time pomodoro counts and focus time, lists sessions grouped by day — click one to jump back to its task, right-click to delete — and ignores accidental starts under one minute. Settings are saved with your data. The timer keeps running outside the page; a small progress ring at the bottom of the icon rail brings you back.
 - **Rich tasks**: title, rich description (paste screenshots with `Ctrl+V`, clickable links), sticky notes, up to 5 levels of subtasks, 4 priority levels shown as colored flags, tags and list membership.
 - **Manual ordering**: tasks in the inbox and custom lists can be dragged up and down (subtasks travel with their parent) and the order is saved with the data; pinned tasks stay on top.

@@ -54,6 +54,9 @@ const COLORS: [Color32; 4] = [
 ];
 const TITLES: [&str; 4] = ["重要且紧急", "重要不紧急", "不重要但紧急", "不重要不紧急"];
 const GROUPS: [&str; 6] = ["已逾期", "今天", "未来七天", "更晚", "无日期", "已完成"];
+/// 各象限对应的重要程度（与旗子/象限颜色一致）：重要且紧急→高，重要不紧急→中，
+/// 不重要但紧急→低，不重要不紧急→无。新建或拖入该象限的任务按此设定。
+const QUADRANT_PRIORITIES: [usize; 4] = [3, 2, 1, 0];
 fn classify(t: &Task, now: NaiveDateTime) -> (usize, usize) {
     let date = t.due.or(t.start);
     let urgent = date.is_some_and(|d| d.date() <= now.date());
@@ -192,13 +195,13 @@ mod tests {
         });
         let mut app = App::new(db, data);
         assert_eq!(classify(app.data.get(id).unwrap(), now).0, 3);
-        // 拖到「重要且紧急」：补中优先级，并把截止补到今天。
+        // 拖到「重要且紧急」：补高优先级，并把截止补到今天。
         app.move_to_quadrant(id, 0, now);
         let t = app.data.get(id).unwrap();
-        assert_eq!(t.priority, 2);
+        assert_eq!(t.priority, 3);
         assert_eq!(stamp(t.due), "2026-12-13 23:59");
         assert_eq!(classify(t, now).0, 0);
-        // 拖到「重要不紧急」：优先级已是中，只把日期推到一周后。
+        // 拖到「重要不紧急」：降为中优先级，并把日期推到一周后。
         app.move_to_quadrant(id, 1, now);
         let t = app.data.get(id).unwrap();
         assert_eq!(t.priority, 2);
@@ -223,6 +226,13 @@ mod tests {
         app.move_to_quadrant(span, 2, now);
         assert_eq!(app.data.get(span).unwrap().priority, 1);
         assert_eq!(stamp(app.data.get(span).unwrap().due), "2026-12-13 10:30");
+        // 拖到「不重要不紧急」：降为无优先级，日期整体平移到七天后。
+        app.move_to_quadrant(span, 3, now);
+        let t = app.data.get(span).unwrap();
+        assert_eq!(t.priority, 0);
+        assert_eq!(stamp(t.start), "2026-12-18 08:00");
+        assert_eq!(stamp(t.due), "2026-12-20 10:30");
+        assert_eq!(classify(t, now).0, 3);
         drop(app);
         std::fs::remove_file(path.with_extension("lock")).unwrap();
     }
@@ -303,7 +313,7 @@ mod tests {
             frame(&mut app, &ctx, now, events);
         }
         let t = app.data.get(id).unwrap();
-        assert_eq!(t.priority, 2);
+        assert_eq!(t.priority, 3);
         assert_eq!(stamp(t.due), "2026-12-13 23:59");
         // 拖到四象限外面松手等于取消。
         let moved = frame(&mut app, &ctx, now, vec![]);
@@ -316,7 +326,7 @@ mod tests {
         ] {
             frame(&mut app, &ctx, now, events);
         }
-        assert_eq!(app.data.get(id).unwrap().priority, 2);
+        assert_eq!(app.data.get(id).unwrap().priority, 3);
         assert_eq!(stamp(app.data.get(id).unwrap().due), "2026-12-13 23:59");
         assert!(app.matrix_drag.is_none());
         drop(app);
@@ -334,7 +344,7 @@ mod tests {
             let id = app.add_to_quadrant(q, now, draft);
             let t = app.data.get(id).unwrap();
             assert_eq!(t.title, format!("象限{}任务", q + 1));
-            assert_eq!(t.priority, if q < 2 { 2 } else { 1 });
+            assert_eq!(t.priority, QUADRANT_PRIORITIES[q]);
             assert_eq!(
                 stamp(t.due),
                 if q.is_multiple_of(2) {
@@ -576,15 +586,15 @@ impl App {
             self.matrix_drop(ui, &layout, &quads, now);
         }
     }
-    /// 在指定象限新建任务：重要 → 中优先级，不重要 → 低优先级；
-    /// 紧急 → 今天到期，不紧急 → 七天后到期（与拖到该象限的改判规则一致）。
+    /// 在指定象限新建任务：重要程度按对应象限设定（重要且紧急→高、重要不紧急→中、
+    /// 不重要但紧急→低、不重要不紧急→无）；紧急 → 今天到期，不紧急 → 七天后到期
+    /// （与拖到该象限的改判规则一致）。
     fn add_to_quadrant(&mut self, q: usize, now: NaiveDateTime, title: String) -> Id {
-        let important = q < 2;
         let urgent = q.is_multiple_of(2);
         let day = now.date() + Duration::days(if urgent { 0 } else { 7 });
         let t = Task {
             title,
-            priority: if important { 2 } else { 1 },
+            priority: QUADRANT_PRIORITIES[q],
             due: day.and_hms_opt(23, 59, 0),
             ..Default::default()
         };
@@ -643,19 +653,19 @@ impl App {
             self.matrix_drag = None;
         }
     }
-    /// 拖到某个象限后反推优先级与日期：重要 → 中优先级，不重要 → 低优先级；
-    /// 紧急 → 截止挪到今天，不紧急 → 挪到七天后。只动目标象限要求变化的那个维度，
-    /// 挪日期时整体平移起止，保留任务原本的跨度（与日历改期一致）。
+    /// 拖到某个象限后按目标象限设定重要程度：重要且紧急→高、重要不紧急→中、
+    /// 不重要但紧急→低、不重要不紧急→无；紧急 → 截止挪到今天，不紧急 → 挪到七天后。
+    /// 只动目标象限要求变化的那个维度，挪日期时整体平移起止，保留任务原本的跨度
+    /// （与日历改期一致）。
     fn move_to_quadrant(&mut self, id: Id, q: usize, now: NaiveDateTime) {
         let Some(t) = self.data.get(id) else { return };
         if classify(t, now).0 == q {
             return;
         }
-        let important = q < 2;
         let urgent = q.is_multiple_of(2);
         let t = self.data.edit(id);
-        if important != (t.priority >= 2) {
-            t.priority = if important { 2 } else { 1 };
+        if t.priority != QUADRANT_PRIORITIES[q] {
+            t.priority = QUADRANT_PRIORITIES[q];
         }
         if urgent != t.due.or(t.start).is_some_and(|d| d.date() <= now.date()) {
             let day = now.date() + Duration::days(if urgent { 0 } else { 7 });

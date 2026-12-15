@@ -246,7 +246,7 @@ pub(super) fn task_row(
     selected: bool,
     now: NaiveDateTime,
     mode: RowMode,
-) -> (bool, bool, Response) {
+) -> (bool, bool, bool, Response) {
     let sortable = mode == RowMode::Sortable;
     let grab = mode != RowMode::Plain;
     let date = t.due.or(t.start);
@@ -301,7 +301,17 @@ pub(super) fn task_row(
         } else {
             CursorIcon::PointingHand
         });
-    let body = Rect::from_min_max(pos2(x + 15., r.top()), r.max);
+    // 右侧删除按钮：交互区恒定占位（图标只在整行被悬停时才画），
+    // 避免鼠标移到按钮上时因布局变化导致图标反复闪烁。
+    let del_size = 24.;
+    let del_rect = Rect::from_center_size(
+        pos2(r.right() - del_size / 2. - 5., r.center().y),
+        vec2(del_size, del_size),
+    );
+    let body = Rect::from_min_max(
+        pos2(x + 15., r.top()),
+        pos2(del_rect.left() - 2., r.bottom()),
+    );
     let row = ui
         .interact(
             body,
@@ -317,8 +327,14 @@ pub(super) fn task_row(
         } else {
             CursorIcon::PointingHand
         });
+    // 行尾删除热区：与行本身共用悬停状态，只有指针落在这一行上时才可见可点。
+    let del = ui
+        .interact(del_rect, ui.id().with("del"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("删除任务");
+    let hovered = row.hovered() || check.hovered() || grip_hover || del.hovered();
     let p = ui.painter();
-    if selected || row.hovered() || check.hovered() || grip_hover {
+    if selected || hovered {
         p.rect_filled(r, 5., if selected { ACTIVE } else { HOVER });
     }
     // 可拖拽排序时，悬停显示抓手点，提示这一行可以按住拖动。
@@ -382,6 +398,30 @@ pub(super) fn task_row(
             },
         );
     }
+    // 悬停时在行尾浮现垃圾桶图标；点击交给调用方走原有的确认删除弹窗。
+    if hovered {
+        let ink = if del.hovered() { RED } else { DIM };
+        let stroke = Stroke::new(1.3_f32, ink);
+        let dc = del_rect.center();
+        p.line_segment([dc + vec2(-5., -6.), dc + vec2(5., -6.)], stroke);
+        p.line_segment([dc + vec2(-2., -7.5), dc + vec2(-2., -6.)], stroke);
+        p.line_segment([dc + vec2(2., -7.5), dc + vec2(2., -6.)], stroke);
+        p.add(Shape::closed_line(
+            vec![
+                dc + vec2(-4., -4.),
+                dc + vec2(4., -4.),
+                dc + vec2(3., 7.),
+                dc + vec2(-3., 7.),
+            ],
+            stroke,
+        ));
+        for dx in [-1.8, 1.8] {
+            p.line_segment(
+                [dc + vec2(dx, -1.), dc + vec2(dx, 4.)],
+                Stroke::new(1_f32, ink),
+            );
+        }
+    }
     let mut response = row.union(check.clone());
     if let Some(grip) = grip {
         response = response.union(grip);
@@ -400,5 +440,10 @@ pub(super) fn task_row(
     } else {
         PRIORITY[t.priority]
     });
-    (toggle && !t.note && !t.abandoned, clicked, response)
+    (
+        toggle && !t.note && !t.abandoned,
+        clicked,
+        del.clicked(),
+        response,
+    )
 }

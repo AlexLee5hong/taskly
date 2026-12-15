@@ -417,3 +417,54 @@ fn storage() {
     std::fs::remove_file(path.with_extension("lock")).unwrap();
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn row_delete_icon_triggers_confirmation() {
+    let path = std::env::temp_dir().join(format!(
+        "taskly-rowdel-{}-{}.json",
+        std::process::id(),
+        Local::now().timestamp_nanos_opt().unwrap()
+    ));
+    let (db, mut data) = open(&path).unwrap();
+    let id = data.add(Task {
+        title: "待删除".into(),
+        ..Default::default()
+    });
+    let mut app = App::new(db, data);
+    let ctx = Context::default();
+    configure(&ctx);
+    let now = Local::now().naive_local();
+    let layout = std::cell::RefCell::new(Vec::new());
+    let mut frame = |events: Vec<Event>| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    *layout.borrow_mut() = app.rows(ui, vec![id], now, RowMode::Plain);
+                });
+            },
+        )
+    };
+    let _ = frame(vec![]);
+    let r = layout.borrow()[0].1;
+    // 删除热区中心：行右边缘内缩 17px，与 task_row 里 del_rect 的放置一致
+    let at = pos2(r.right() - 17., r.center().y);
+    let press = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = frame(vec![Event::PointerMoved(at)]);
+    let _ = frame(vec![Event::PointerMoved(at), press(true)]);
+    let _ = frame(vec![Event::PointerMoved(at), press(false)]);
+    assert_eq!(app.delete, id, "点击行尾删除图标应打开确认删除弹窗");
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}

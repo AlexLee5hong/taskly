@@ -450,7 +450,7 @@ impl App {
                 let out = ui.push_id(id, |ui| {
                     task_row(ui, t, self.selected == id, now, mode)
                 });
-                let (toggle, open, response) = out.inner;
+                let (toggle, open, remove, response) = out.inner;
                 layout.push((id, out.response.rect));
                 self.task_menu(response, id, now);
                 if toggle {
@@ -458,6 +458,9 @@ impl App {
                 }
                 if open {
                     self.select(id);
+                }
+                if remove {
+                    self.delete = id;
                 }
             }
         }

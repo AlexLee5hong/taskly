@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+  <title>Taskly</title>
+  <rect x="3" y="3" width="94" height="94" rx="24" fill="#75B1FF"/>
+  <path fill="#101822" d="M21 23H79V32Q79 38 73 38H53V61L74 40L84 50L53 81Q46 88 39 81L17 59L27 49L39 61V38H21Z"/>
+</svg>

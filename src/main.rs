@@ -37,6 +37,9 @@ fn main() -> model::Result<()> {
             builder.with_msg_hook(rich_notes::watch_paste);
         })),
         viewport: ViewportBuilder::default()
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
+                "../assets/taskly.png"
+            ))?)
             .with_inner_size([1190., 770.])
             .with_min_inner_size([960., 570.]),
         ..Default::default()

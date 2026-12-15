@@ -56,12 +56,22 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
             StrokeKind::Inside,
         );
     };
+    // 导航采用蓝色细节；日期控件的自定义状态色优先。
+    let accent = if [INK, DIM, Color32::WHITE].contains(&color) {
+        BLUE
+    } else {
+        color
+    };
+    let highlight = Stroke::new(stroke.width, accent);
+    let at = |x, y| c + vec2(x, y);
     match view {
         View::Focus => {
-            p.circle_stroke(c, 6.4, stroke);
-            line(0., -8.8, 0., -7.2);
-            line(0., 0., 0., -4.);
-            line(0., 0., 2.9, 1.4);
+            p.circle_stroke(at(0., 0.75), 6., stroke);
+            line(-1.5, -7.5, 1.5, -7.5);
+            line(0., -7.5, 0., -5.25);
+            line(4.5, -3.75, 6., -5.25);
+            p.line_segment([at(0., -2.25), at(0., 0.75)], highlight);
+            p.line_segment([at(0., 0.75), at(2.25, 2.25)], highlight);
         }
         View::Today | View::Week => {
             square();
@@ -90,35 +100,54 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
             line(-1., 3., 4., -3.);
         }
         View::Inbox => {
-            p.rect_stroke(
-                Rect::from_center_size(c, vec2(15., 11.)),
-                2.,
+            p.add(Shape::closed_line(
+                vec![
+                    at(-7., 0.75),
+                    at(-5., -5.25),
+                    at(5., -5.25),
+                    at(7., 0.75),
+                    at(7., 5.),
+                    at(6., 6.),
+                    at(-6., 6.),
+                    at(-7., 5.),
+                ],
                 stroke,
-                StrokeKind::Inside,
-            );
-            line(-7., 0., -3., 0.);
-            line(3., 0., 7., 0.);
-            line(-3., 0., -2., 2.);
-            line(3., 0., 2., 2.);
-            line(-2., 2., 2., 2.);
+            ));
+            p.add(Shape::line(
+                vec![
+                    at(-6.75, 0.75),
+                    at(-3., 0.75),
+                    at(-1.5, 3.),
+                    at(1.5, 3.),
+                    at(3., 0.75),
+                    at(6.75, 0.75),
+                ],
+                highlight,
+            ));
         }
         View::Calendar => {
-            square();
-            line(-6., -3., 6., -3.);
-            for x in [-3.5, 0., 3.5] {
-                for y in [0., 3.5] {
-                    p.circle_filled(c + vec2(x, y), 1., color);
-                }
+            p.rect_stroke(
+                Rect::from_center_size(at(0., 0.75), vec2(13.5, 12.)),
+                2.,
+                stroke,
+                StrokeKind::Middle,
+            );
+            line(-6.75, -1.5, 6.75, -1.5);
+            for x in [-3., 3.] {
+                line(x, -6.75, x, -3.75);
             }
+            p.line_segment([at(-2.25, 2.25), at(-0.75, 3.75)], highlight);
+            p.line_segment([at(-0.75, 3.75), at(2.25, 0.75)], highlight);
         }
         View::Matrix => {
             for x in [-4., 4.] {
                 for y in [-4., 4.] {
-                    p.rect_filled(
-                        Rect::from_center_size(c + vec2(x, y), vec2(7., 7.)),
-                        2.,
-                        color,
-                    );
+                    let cell = Rect::from_center_size(at(x, y), vec2(5.5, 5.5));
+                    if x > 0. && y < 0. {
+                        p.rect_filled(cell, 1., accent);
+                    } else {
+                        p.rect_stroke(cell, 1., stroke, StrokeKind::Middle);
+                    }
                 }
             }
         }

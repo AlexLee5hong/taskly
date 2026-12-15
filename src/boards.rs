@@ -572,7 +572,9 @@ impl App {
                     }
                 });
         }
-        self.matrix_drop(ui, &layout, &quads, now);
+        if self.settings.is_none() {
+            self.matrix_drop(ui, &layout, &quads, now);
+        }
     }
     /// 在指定象限新建任务：重要 → 中优先级，不重要 → 低优先级；
     /// 紧急 → 今天到期，不紧急 → 七天后到期（与拖到该象限的改判规则一致）。

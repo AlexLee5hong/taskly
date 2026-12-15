@@ -7,6 +7,9 @@ mod focus;
 mod rich_notes;
 mod schedule;
 mod search;
+mod settings;
+#[cfg(windows)]
+mod settings_windows;
 mod task_menu;
 mod theme;
 use theme::*;
@@ -97,6 +100,8 @@ struct App {
     rename: String,
     menu: task_menu::MenuState,
     search: search::Search,
+    settings: Option<settings::Dialog>,
+    avatar: std::cell::OnceCell<Option<TextureHandle>>,
     /// 番茄专注页的计时状态（记录本身存在 data.sessions 里）。
     focus: focus::Timer,
     /// 当前拖拽任务及鼠标按下起点；独立于 egui 控件 drag_started 状态。
@@ -154,8 +159,10 @@ impl App {
     fn new(db: Store, data: Data) -> Self {
         Self {
             db,
+            view: data.preferences.home.clone(),
             data,
-            view: View::Inbox,
+            settings: None,
+            avatar: Default::default(),
             calendar: Default::default(),
             selected: 0,
             new: String::new(),
@@ -185,12 +192,7 @@ impl App {
         self.picker = None;
     }
     fn nav(&mut self, ui: &mut Ui, v: View, today: NaiveDate) {
-        let count = self
-            .data
-            .tasks
-            .iter()
-            .filter(|t| t.visible(&v, today))
-            .count();
+        let show_count = !self.data.preferences.hide_counts;
         let selected = self.view == v;
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::click());
         let painter = ui.painter();
@@ -206,11 +208,11 @@ impl App {
             if selected { INK } else { DIM },
         );
         let mut text_area = rect;
-        text_area.max.x -= 42.;
+        text_area.max.x -= if show_count { 42. } else { 12. };
         if let View::List(name) = &v {
             let i = self.data.lists.iter().position(|s| s == name).unwrap_or(0);
             painter.circle_filled(
-                rect.right_center() - vec2(41., 0.),
+                rect.right_center() - vec2(if show_count { 41. } else { 12. }, 0.),
                 3.,
                 [
                     BLUE,
@@ -229,13 +231,16 @@ impl App {
             FontId::proportional(14.),
             INK,
         );
-        painter.text(
-            rect.right_center() - vec2(12., 0.),
-            Align2::RIGHT_CENTER,
-            count.to_string(),
-            FontId::proportional(14.),
-            if selected { BLUE } else { DIM },
-        );
+        if show_count {
+            let count = self.data.tasks.iter().filter(|t| t.visible(&v, today)).count();
+            painter.text(
+                rect.right_center() - vec2(12., 0.),
+                Align2::RIGHT_CENTER,
+                count.to_string(),
+                FontId::proportional(14.),
+                if selected { BLUE } else { DIM },
+            );
+        }
         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             self.rename = v.name().into();
             self.view = v;
@@ -388,7 +393,8 @@ impl App {
             .tasks
             .iter()
             .filter(|t| {
-                t.done
+                !self.data.preferences.hide_completed
+                    && t.done
                     && !t.abandoned
                     && !t.note
                     && match &self.view {
@@ -464,7 +470,7 @@ impl App {
                 }
             }
         }
-        if mode == RowMode::Sortable {
+        if mode == RowMode::Sortable && self.settings.is_none() {
             self.reorder(ui, &layout);
         } else {
             self.drag = None;

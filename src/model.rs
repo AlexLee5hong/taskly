@@ -152,8 +152,24 @@ pub struct Data {
     pub sessions: Vec<Session>,
     #[serde(default)]
     pub focus: FocusSettings,
+    #[serde(default)]
+    pub preferences: Preferences,
 }
-#[derive(Clone, PartialEq, Debug, Default)]
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub name: String,
+    pub avatar_color: usize,
+    // 每帧会克隆 Data 做变更检测，只共享缩略图，不复制图片内容。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<std::sync::Arc<[u8]>>,
+    pub home: View,
+    pub hide_counts: bool,
+    pub hide_completed: bool,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum View {
     #[default]
     Inbox,

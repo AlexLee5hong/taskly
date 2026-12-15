@@ -118,11 +118,14 @@ impl eframe::App for App {
         rich_notes::begin_frame(ctx);
         let now = Local::now().naive_local();
         ctx.request_repaint_after(std::time::Duration::from_secs(2));
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
-            self.search.toggle();
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
-            self.search.open_now();
+        if self.settings.is_none() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
+                self.open_settings(ctx);
+            } else if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
+                self.search.toggle();
+            } else if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+                self.search.open_now();
+            }
         }
         let before = self.data.clone();
         // 专注计时在整页之外也要继续推进：回到列表干活时番茄照样跑完、照样落记录。
@@ -141,16 +144,7 @@ impl eframe::App for App {
                     .inner_margin(Margin::symmetric(5, 14)),
             )
             .show(ctx, |ui| {
-                let (logo, _) = ui.allocate_exact_size(vec2(34., 34.), Sense::hover());
-                ui.painter()
-                    .circle_filled(logo.center(), 14., Color32::from_rgb(65, 91, 137));
-                ui.painter().text(
-                    logo.center(),
-                    Align2::CENTER_CENTER,
-                    "T",
-                    FontId::proportional(19.),
-                    Color32::WHITE,
-                );
+                self.profile_button(ui);
                 ui.add_space(6.);
                 let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
                 if self.search.is_open() || res.hovered() {
@@ -202,10 +196,11 @@ impl eframe::App for App {
                         self.select(0);
                     }
                 }
-                // 计时进行中：图标栏底部留一圈进度，点它回到番茄专注页。
-                if !self.focus.idle() {
-                    let (mins, frac, accent, hint) = self.focus.chip();
-                    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+                ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+                    self.settings_button(ui);
+                    // 计时进行中，进度环固定在齿轮上方。
+                    if !self.focus.idle() {
+                        let (mins, frac, accent, hint) = self.focus.chip();
                         let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
                         if self.view == View::Focus || res.hovered() {
                             ui.painter().rect_filled(r, 7., Color32::from_gray(58));
@@ -239,8 +234,8 @@ impl eframe::App for App {
                         {
                             self.view = View::Focus;
                         }
-                    });
-                }
+                    }
+                });
             });
         // 日历、四象限和番茄专注都是整页视图：收起导航栏，把宽度让给内容。
         let full = matches!(self.view, View::Calendar | View::Matrix | View::Focus);
@@ -312,6 +307,7 @@ impl eframe::App for App {
                     });
                 });
         }
+        self.settings_window(ctx);
         #[cfg(windows)]
         let desktop_active = self.desktop_alerts(ctx, self.data != before);
         #[cfg(not(windows))]

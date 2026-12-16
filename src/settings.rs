@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn rail_skin_switch_scroll_and_reopen() {
+    fn rail_skin_switch_and_reopen() {
         let path = std::env::temp_dir().join(format!(
             "taskly-skin-{}-{}.json",
             std::process::id(),
@@ -515,36 +515,16 @@ mod tests {
         let _ = frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, pos2(22., 497.));
         assert!(app.skins_open && app.settings.is_none());
-        for (name, skin) in [
-            ("晴蓝", Skin::Blue),
-            ("暗夜", Skin::Night),
-            ("春季", Skin::Spring),
-        ] {
+        for (name, skin) in [("晴蓝", Skin::Blue), ("暗夜", Skin::Night), ("藏蓝", Skin::Navy)] {
             let at = label(&mut app, &ctx, name);
             click(&mut app, &ctx, at);
             assert_eq!(app.data.preferences.skin, skin);
             assert_eq!(ctx.style().visuals.panel_fill, skin.palette().0);
             assert_eq!(ctx.style().visuals.dark_mode, skin.palette().2);
         }
-        let at = pos2(480., 285.);
-        let _ = frame(
-            &mut app,
-            &ctx,
-            vec![
-                Event::PointerMoved(at),
-                Event::MouseWheel {
-                    unit: MouseWheelUnit::Point,
-                    delta: vec2(0., -450.),
-                    modifiers: Modifiers::NONE,
-                },
-            ],
-        );
-        for _ in 0..12 {
-            let _ = frame(&mut app, &ctx, vec![]);
-        }
-        let city = label(&mut app, &ctx, "广州");
-        click(&mut app, &ctx, city);
-        assert_eq!(app.data.preferences.skin, Skin::Guangzhou);
+        let gray = label(&mut app, &ctx, "灰色");
+        click(&mut app, &ctx, gray);
+        assert_eq!(app.data.preferences.skin, Skin::Graphite);
         let close = label(&mut app, &ctx, "×");
         click(&mut app, &ctx, close);
         assert!(!app.modal_open());
@@ -552,7 +532,7 @@ mod tests {
         save(&app.db, &app.data).unwrap();
         drop(app);
         let (db, data) = open(&path).unwrap();
-        assert_eq!(data.preferences.skin, Skin::Guangzhou);
+        assert_eq!(data.preferences.skin, Skin::Graphite);
         drop(db);
         std::fs::remove_file(path.with_extension("lock")).unwrap();
         std::fs::remove_file(path).unwrap();

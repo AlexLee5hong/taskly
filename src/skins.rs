@@ -4,8 +4,7 @@ use Skin::*;
 const COLORS: [Skin; 12] = [
     White, Blue, Turquoise, Celadon, Reed, Apricot, Peach, Lilac, Sandalwood, Navy, Graphite, Night,
 ];
-const SEASONS: [Skin; 4] = [Spring, Summer, Autumn, Winter];
-const CITIES: [Skin; 4] = [Guangzhou, Shanghai, Hangzhou, Shenzhen];
+const COLUMNS: usize = 6;
 
 impl Skin {
     // 名称、预览渐变、工作区底色、强调色。浅色主题的强调色比色卡更深，以便阅读小字。
@@ -23,14 +22,6 @@ impl Skin {
             Navy => ("藏蓝", 0x3e5087, 0x242f50, 0x161e36, 0x9abaff),
             Graphite => ("灰色", 0x51545c, 0x303541, 0x23262e, 0xc0cce0),
             Night => ("暗夜", 0x222222, 0x181818, 0x1a1a1a, 0x75b1ff),
-            Spring => ("春季", 0xd8efaa, 0xa8db97, 0xf1fbee, 0x246530),
-            Summer => ("夏季", 0xc5f6fa, 0x61cbe8, 0xeffaff, 0x005e84),
-            Autumn => ("秋季", 0xffe4c4, 0xf9af7f, 0xfff5ed, 0x9a3b17),
-            Winter => ("冬季", 0xafcdf5, 0xe0efff, 0xf3f8fe, 0x365893),
-            Guangzhou => ("广州", 0xf8c0b4, 0x8b87ce, 0xfff6f9, 0x873d66),
-            Shanghai => ("上海", 0x66c6cb, 0xffefa7, 0xf0f9f7, 0x14615f),
-            Hangzhou => ("杭州", 0x9657be, 0xffb5aa, 0x261e35, 0xefadff),
-            Shenzhen => ("深圳", 0x155274, 0x43c7bf, 0x102831, 0x6ce0d1),
         }
     }
 
@@ -39,7 +30,7 @@ impl Skin {
         (
             rgb(paper),
             rgb(accent),
-            matches!(self, Night | Navy | Graphite | Hangzhou | Shenzhen),
+            matches!(self, Night | Navy | Graphite),
         )
     }
 }
@@ -60,8 +51,18 @@ mod tests {
                 Night
             );
         }
+        // 已移除的季节 / 城市皮肤在旧数据里回退到暗夜。
+        for legacy in [
+            "spring", "summer", "autumn", "winter", "guangzhou", "shanghai", "hangzhou", "shenzhen",
+        ] {
+            let json = format!(r#"{{"skin":"{legacy}"}}"#);
+            assert_eq!(
+                serde_json::from_str::<Preferences>(&json).unwrap().skin,
+                Night
+            );
+        }
         let ctx = Context::default();
-        for skin in COLORS.into_iter().chain(SEASONS).chain(CITIES) {
+        for skin in COLORS {
             let json = serde_json::to_string(&skin).unwrap();
             assert_eq!(serde_json::from_str::<Skin>(&json).unwrap(), skin);
             apply_skin(&ctx, skin);
@@ -140,13 +141,11 @@ impl App {
         let modal = Modal::new("taskly-skins".into())
             .frame(
                 Frame::window(&ctx.style())
-                    .inner_margin(22)
+                    .inner_margin(18)
                     .corner_radius(16),
             )
             .show(ctx, |ui| {
-                ui.set_width(616.);
-                let gallery_height = (ctx.screen_rect().height() - 138.).clamp(100., 490.);
-                ui.set_height(gallery_height + 52.);
+                ui.set_width(408.);
                 ui.horizontal(|ui| {
                     ui.heading("皮肤");
                     ui.colored_label(dim(ui), format!("当前 · {}", skin.spec().0));
@@ -159,14 +158,7 @@ impl App {
                     });
                 });
                 ui.separator();
-                ScrollArea::vertical()
-                    .id_salt("skin-gallery")
-                    .max_height(gallery_height)
-                    .show(ui, |ui| {
-                        section(ui, "颜色主题", &COLORS, 8, &mut picked);
-                        section(ui, "季节系列", &SEASONS, 4, &mut picked);
-                        section(ui, "城市系列", &CITIES, 4, &mut picked);
-                    });
+                section(ui, "颜色主题", &COLORS, COLUMNS, &mut picked);
             });
         if picked != skin {
             self.data.preferences.skin = picked;
@@ -179,21 +171,20 @@ impl App {
 fn section(ui: &mut Ui, title: &str, skins: &[Skin], columns: usize, picked: &mut Skin) {
     ui.add_space(4.);
     ui.label(RichText::new(title).strong().size(15.));
-    let gap = 14.;
+    let gap = 12.;
     let width = (ui.available_width() - 12. - gap * (columns - 1) as f32) / columns as f32;
-    let height = if columns == 8 { width } else { 68. };
     for row in skins.chunks(columns) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             ui.add_space(4.);
             for &skin in row {
-                let (r, res) = ui.allocate_exact_size(vec2(width, height + 25.), Sense::click());
+                let (r, res) = ui.allocate_exact_size(vec2(width, width + 25.), Sense::click());
                 let res = res.on_hover_cursor(CursorIcon::PointingHand);
                 if res.clicked() {
                     *picked = skin;
                 }
                 let selected = *picked == skin;
-                let rect = Rect::from_min_size(r.min, vec2(width, height));
+                let rect = Rect::from_min_size(r.min, vec2(width, width));
                 let p = ui.painter();
                 preview(p, rect, skin);
                 let stroke = if selected {
@@ -230,21 +221,6 @@ fn section(ui: &mut Ui, title: &str, skins: &[Skin], columns: usize, picked: &mu
     }
 }
 
-// 只利用清单下方已有的空白，不抢滚动空间，也不把插画叠在文字上。
-pub(super) fn sidebar_scene(ui: &Ui, skin: Skin, bottom: f32) {
-    let area = ui.max_rect().shrink(6.);
-    let h = area.width() * 0.48;
-    if !COLORS.contains(&skin) && area.bottom() - bottom > h + 10. {
-        let mut p = ui.painter().clone();
-        p.set_opacity(0.8);
-        preview(
-            &p,
-            Rect::from_min_size(area.left_bottom() - vec2(0., h), vec2(area.width(), h)),
-            skin,
-        );
-    }
-}
-
 fn preview(p: &Painter, r: Rect, skin: Skin) {
     let (_, top, bottom, _, _) = skin.spec();
     let (top, bottom) = (rgb(top), rgb(bottom));
@@ -276,113 +252,10 @@ fn preview(p: &Painter, r: Rect, skin: Skin) {
         mesh.add_triangle(0, i, i % n + 1);
     }
     p.add(mesh);
-    let at = |x, y| r.min + vec2(x * r.width(), y * r.height());
-    let white = Color32::from_white_alpha(215);
-    let line = |a, b, w: f32, color| {
-        p.line_segment([a, b], Stroke::new(w, color));
-    };
     if skin == Night {
+        let at = |x, y| r.min + vec2(x * r.width(), y * r.height());
         for x in [0.3, 0.5, 0.7] {
             p.circle_filled(at(x, 0.5), 3.1, rgb(0x577cfa));
         }
-    } else if SEASONS.contains(&skin) {
-        p.circle_filled(at(0.76, 0.27), 9., white);
-        if skin == Summer {
-            for i in 0..13 {
-                let x = 0.08 + (i * 37 % 68) as f32 / 100.;
-                let y = 0.17 + (i * 29 % 70) as f32 / 100.;
-                line(
-                    at(x, y),
-                    at(x + 0.13, y),
-                    2.,
-                    Color32::from_white_alpha(130),
-                );
-            }
-            p.add(Shape::convex_polygon(
-                vec![at(0.34, 0.58), at(0.44, 0.58), at(0.44, 0.24)],
-                white,
-                Stroke::NONE,
-            ));
-            p.add(Shape::convex_polygon(
-                vec![at(0.46, 0.58), at(0.54, 0.58), at(0.46, 0.34)],
-                rgb(0xff795c),
-                Stroke::NONE,
-            ));
-            line(at(0.33, 0.65), at(0.55, 0.65), 4., rgb(0x21698b));
-        } else {
-            let (tree, hill) = match skin {
-                Spring => (rgb(0x32835b), rgb(0x82c878)),
-                Autumn => (rgb(0xd66425), rgb(0xf29b58)),
-                _ => (rgb(0x456697), white),
-            };
-            for (x, y, w) in [(0.32, 0.64, 0.26), (0.61, 0.48, 0.31)] {
-                p.add(Shape::convex_polygon(
-                    vec![at(x - w, 0.88), at(x, y), at(x + w, 0.88)],
-                    hill,
-                    Stroke::NONE,
-                ));
-            }
-            for (x, y) in [(0.18, 0.46), (0.27, 0.32), (0.81, 0.44)] {
-                line(at(x, 0.81), at(x, y), 2., tree);
-                p.add(Shape::convex_polygon(
-                    vec![at(x - 0.055, 0.69), at(x, y - 0.08), at(x + 0.055, 0.69)],
-                    tree,
-                    Stroke::NONE,
-                ));
-            }
-            if skin == Winter {
-                for i in 0..16 {
-                    p.circle_filled(
-                        at(
-                            0.08 + (i * 31 % 83) as f32 / 100.,
-                            0.1 + (i * 17 % 53) as f32 / 100.,
-                        ),
-                        1.2,
-                        white,
-                    );
-                }
-            }
-        }
-    } else if CITIES.contains(&skin) {
-        p.circle_filled(at(0.28, 0.32), 11., white);
-        let skyline = Color32::from_black_alpha(88);
-        for i in 0..12 {
-            let x = 0.06 + i as f32 * 0.074;
-            let y = 0.79 - ((i * 13 + top.g() as usize) % 7) as f32 * 0.045;
-            p.rect_filled(
-                Rect::from_min_max(at(x, y), at(x + 0.068, 0.86)),
-                1.,
-                skyline,
-            );
-        }
-        let tower = rgb(0x394968);
-        line(at(0.65, 0.13), at(0.65, 0.85), 2., tower);
-        match skin {
-            Guangzhou => {
-                for d in [-0.04, 0.04] {
-                    line(at(0.65 + d, 0.28), at(0.65 - d, 0.85), 3., tower);
-                }
-            }
-            Shanghai => {
-                for (y, rad) in [(0.38, 4.), (0.64, 7.)] {
-                    p.circle_filled(at(0.65, y), rad, tower);
-                }
-            }
-            Hangzhou => {
-                for i in 0..4 {
-                    let w = 0.04 + i as f32 * 0.012;
-                    let y = 0.31 + i as f32 * 0.12;
-                    line(at(0.65 - w, y), at(0.65 + w, y), 3., tower);
-                }
-            }
-            _ => {
-                p.add(Shape::convex_polygon(
-                    vec![at(0.59, 0.85), at(0.65, 0.19), at(0.71, 0.85)],
-                    tower,
-                    Stroke::NONE,
-                ));
-            }
-        }
-        line(at(0.06, 0.86), at(0.94, 0.86), 1.5, white);
     }
 }

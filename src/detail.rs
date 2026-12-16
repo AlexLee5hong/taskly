@@ -256,8 +256,7 @@ impl eframe::App for App {
                         .inner_margin(Margin::symmetric(7, 15)),
                 )
                 .show(ctx, |ui| {
-                    let list = ScrollArea::vertical().show(ui, |ui| self.sidebar(ui, now.date()));
-                    skins::sidebar_scene(ui, self.data.preferences.skin, list.inner_rect.bottom());
+                    ScrollArea::vertical().show(ui, |ui| self.sidebar(ui, now.date()));
                 });
         }
         // 专注和统计自己占满整个宽度，不弹详情面板；日历时只有选中任务才展开。

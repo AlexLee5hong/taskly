@@ -188,14 +188,6 @@ pub enum Skin {
     Sandalwood,
     Navy,
     Graphite,
-    Spring,
-    Summer,
-    Autumn,
-    Winter,
-    Guangzhou,
-    Shanghai,
-    Hangzhou,
-    Shenzhen,
     #[default]
     #[serde(other)]
     Night,

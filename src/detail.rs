@@ -176,14 +176,10 @@ impl eframe::App for App {
                     self.search.open_now();
                 }
                 for v in [
-                    View::All,
+                    View::Inbox,
                     View::Calendar,
                     View::Matrix,
-                    View::Today,
-                    View::Week,
-                    View::Inbox,
                     View::Focus,
-                    View::Done,
                 ] {
                     let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
                     let active = self.view == v;

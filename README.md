@@ -17,6 +17,7 @@ A local-first desktop task manager built with Rust and eframe/egui — inbox, li
 - **日历**：月 / 周 / 日三种视图，任务条目可直接**拖拽改期**（保留原时间跨度与时分）。
 - **四象限**：按「重要 × 紧急」自动归类，支持置顶与隐藏已完成；右上角勾选「显示新增」后，每个象限顶部会显示快捷输入框，可**直接输入标题、回车新建任务**，自动带上该象限的重要程度与到期日（重要且紧急 → 高、重要不紧急 → 中、不重要但紧急 → 低、不重要不紧急 → 无；紧急 → 今天到期，不紧急 → 七天后到期），默认不勾选；把任务**拖到另一个象限**即按目标象限改判重要程度与日期，改日期时整体平移、保留原有跨度。
 - **番茄专注**：左侧图标栏或任务右键进入的整页专注：番茄倒计时 / 正计时两种模式、圆环进度、休息与长休息节奏（默认 25 / 5 / 15 分钟，每 4 个番茄一次长休息，可自定义）；右侧概览汇总今日与累计番茄数、专注时长，专注记录按日期分组，点击回到任务、右键删除，不足 1 分钟的误触不落记录；设置随数据一起保存。计时不依赖当前页面，回到列表继续干活时图标栏底部会留一圈进度，点它即可回到专注页。
+- **统计**：最左侧图标栏的「统计」入口打开整页统计，分「总览 / 任务 / 专注」三页：总览含任务 / 已完成 / 清单 / 专注天数速览条与今日完成、专注时长、番茄数、累计数据和近 7 天完成、专注时长、番茄数趋势；任务页含今日 / 本周完成与上周环比、累计完成率、待办数、近 7 天完成趋势、已完成按清单分类的圆环图以及待办优先级分布；专注页含今日 / 累计番茄与专注时长的日环比、专注详情（按清单）圆环图、最近专注记录（点击可跳回任务）、近 7 天专注趋势、0–23 点最佳专注时间柱状图与过去 30 周专注热力图。完成任务时会记录完成时间（`done_at`）用于趋势统计，旧数据无完成时间的已完成任务仍计入累计；全部配色跟随当前皮肤。
 - **任务编辑**：标题、图文描述（支持粘贴截图 `Ctrl+V`、链接可点击）、便签、多级子任务（最多 5 层）、4 级优先级彩色旗子、标签、所属清单。
 - **手动排序**：收集箱与自定义清单里的任务可按住拖动调整上下位置（子任务跟着父任务一起走），顺序随即写入数据文件；置顶任务仍固定在最前。
 - **时间与提醒**：开始 / 截止时间、全天任务、提前 0～1440 分钟提醒、持续提醒、稍后提醒（Snooze）。
@@ -81,6 +82,7 @@ cargo run --release
 | `src/schedule.rs` | 日期 / 时间 / 重复规则弹窗，农历与调休判定 |
 | `src/boards.rs` | 日历（月 / 周 / 日、拖拽改期）与四象限视图（象限内新建任务、拖拽改判象限） |
 | `src/focus.rs` | 番茄专注页：番茄 / 正计时、休息节奏、概览统计与专注记录 |
+| `src/stats.rs` | 统计页：总览 / 任务 / 专注三分页、趋势图、圆环分布、最佳专注时间与 30 周热力图 |
 | `src/task_menu.rs` | 任务右键菜单 |
 | `src/search.rs` | 全局搜索：匹配排序、过滤、分组、键盘导航 |
 | `src/rich_notes.rs` | 图文描述与便签编辑器（链接识别、PNG 图片块、纹理缓存） |
@@ -95,7 +97,7 @@ cargo run --release
 cargo test
 ```
 
-当前 44 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、四象限拖拽改判与象限内新建任务、收集箱拖拽排序、搜索排序与渲染、右键菜单、番茄完成与长休息节奏、专注统计与时长格式、专注页渲染与开始按钮等。
+当前 53 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、四象限拖拽改判与象限内新建任务、收集箱拖拽排序、搜索排序与渲染、右键菜单、番茄完成与长休息节奏、专注统计与时长格式、专注页渲染与开始按钮、统计页聚合与分页切换渲染、完成时间记录等。
 
 ### 开发说明
 
@@ -119,6 +121,7 @@ cargo test
 - **Calendar**: month / week / day views with **drag-and-drop rescheduling** that preserves duration and time of day.
 - **Eisenhower matrix**: automatic importance × urgency quadrants, pinned tasks and optional hiding of completed items. Tick "显示新增" (Show add) at the top right to reveal an inline input in each quadrant — type a title and press Enter to create the task with that quadrant's importance and due date (important & urgent → high, important & non-urgent → medium, unimportant & urgent → low, unimportant & non-urgent → none; urgent → due today, non-urgent → due in seven days). Hidden by default. Drag a task to another quadrant to reassign its importance and due date accordingly.
 - **Pomodoro focus**: a full-width focus page reached from the icon rail or a task's context menu, with a pomodoro countdown and a stopwatch, a progress ring, and a rest / long-rest rhythm (25 / 5 / 15 minutes by default, a long rest every 4 pomodoros, all configurable). The side panel summarises today's and all-time pomodoro counts and focus time, lists sessions grouped by day — click one to jump back to its task, right-click to delete — and ignores accidental starts under one minute. Settings are saved with your data. The timer keeps running outside the page; a small progress ring at the bottom of the icon rail brings you back.
+- **Statistics**: the Statistics entry on the left icon rail opens a full page with Overview / Tasks / Focus tabs. Overview shows a quick strip of tasks, completed, lists and focus days, today's and all-time completions, focus time and pomodoros, plus 7-day completion, focus-time and pomodoro trends. Tasks shows today's / this week's completions with week-over-week comparison, overall completion rate, open count, a 7-day completion trend, completed tasks by list as a donut, and open tasks by priority. Focus shows today's / all-time pomodoros and focus time with day-over-day comparison, focus time by list, recent sessions (click to jump back to the task), a 7-day focus trend, a 24-hour best-focus-time bar chart and a 30-week focus heatmap. Completing a task records its completion time (`done_at`) for trends; older completed tasks without a timestamp still count toward totals, and every colour follows the active skin.
 - **Rich tasks**: title, rich description (paste screenshots with `Ctrl+V`, clickable links), sticky notes, up to 5 levels of subtasks, 4 priority levels shown as colored flags, tags and list membership.
 - **Manual ordering**: tasks in the inbox and custom lists can be dragged up and down (subtasks travel with their parent) and the order is saved with the data; pinned tasks stay on top.
 - **Dates and reminders**: start / due times, all-day tasks, reminders 0–1440 minutes ahead, persistent alerts and snooze.
@@ -183,6 +186,7 @@ Build output: `target/release/taskly.exe`.
 | `src/schedule.rs` | Date / time / repeat pickers, lunar calendar and Chinese holiday handling |
 | `src/boards.rs` | Calendar (month / week / day, drag rescheduling) and Eisenhower matrix (in-quadrant task creation, drag reassignment) |
 | `src/focus.rs` | Pomodoro page: countdown / stopwatch, rest rhythm, overview stats and session log |
+| `src/stats.rs` | Statistics page: Overview / Tasks / Focus tabs, trend charts, donut breakdowns, best focus hour and 30-week heatmap |
 | `src/task_menu.rs` | Task context menu |
 | `src/search.rs` | Global search: ranking, filters, grouping, keyboard navigation |
 | `src/rich_notes.rs` | Rich description and note editor (links, PNG image blocks, texture cache) |
@@ -197,7 +201,7 @@ Main dependencies: `eframe` / `egui` 0.31 (glow backend), `chrono`, `serde` / `s
 cargo test
 ```
 
-All 44 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, quadrant drag reassignment and task creation inside a quadrant, inbox drag reordering, search ranking and rendering, the context menu, pomodoro completion and the long-rest rhythm, focus stats and duration formatting, and focus-page rendering with the start button.
+All 53 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, quadrant drag reassignment and task creation inside a quadrant, inbox drag reordering, search ranking and rendering, the context menu, pomodoro completion and the long-rest rhythm, focus stats and duration formatting, focus-page rendering with the start button, statistics aggregation and tab switching / rendering, and completion-time recording.
 
 ### Development notes
 

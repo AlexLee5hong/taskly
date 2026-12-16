@@ -180,6 +180,7 @@ impl eframe::App for App {
                     View::Calendar,
                     View::Matrix,
                     View::Focus,
+                    View::Stats,
                 ] {
                     let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
                     let active = self.view == v;
@@ -242,8 +243,11 @@ impl eframe::App for App {
                     }
                 });
             });
-        // 日历、四象限和番茄专注都是整页视图：收起导航栏，把宽度让给内容。
-        let full = matches!(self.view, View::Calendar | View::Matrix | View::Focus);
+        // 日历、四象限、番茄专注和统计都是整页视图：收起导航栏，把宽度让给内容。
+        let full = matches!(
+            self.view,
+            View::Calendar | View::Matrix | View::Focus | View::Stats
+        );
         if !full {
             SidePanel::left("nav")
                 .default_width(196.)
@@ -257,9 +261,9 @@ impl eframe::App for App {
                     ScrollArea::vertical().show(ui, |ui| self.sidebar(ui, now.date()));
                 });
         }
-        // 专注页自己占满整个宽度，不弹详情面板；日历时只有选中任务才展开。
+        // 专注和统计自己占满整个宽度，不弹详情面板；日历时只有选中任务才展开。
         let detail = match self.view {
-            View::Focus => false,
+            View::Focus | View::Stats => false,
             View::Calendar | View::Matrix => self.data.get(self.selected).is_some(),
             _ => true,
         };

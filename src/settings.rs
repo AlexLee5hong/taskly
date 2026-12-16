@@ -224,6 +224,7 @@ impl Dialog {
                         View::Calendar,
                         View::Matrix,
                         View::Focus,
+                        View::Stats,
                         View::Notes,
                     ] {
                         ui.selectable_value(&mut self.draft.home, v.clone(), v.name());

@@ -51,6 +51,7 @@ impl Data {
                 copy.parent = map[&copy.parent];
             }
             copy.done = false;
+            copy.done_at = None;
             copy.notified = false;
             copy.pinned = false;
             for item in &mut copy.checks {

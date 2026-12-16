@@ -73,6 +73,19 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
             p.line_segment([at(0., -2.25), at(0., 0.75)], highlight);
             p.line_segment([at(0., 0.75), at(2.25, 2.25)], highlight);
         }
+        View::Stats => {
+            // 柱状统计图：L 形坐标轴 + 三根高低递增的柱子，中间一根用强调蓝。
+            line(-6.5, -6.5, -6.5, 6.);
+            line(-6.5, 6., 6.5, 6.);
+            for (x, top, main) in [(-2.75, 1.5, false), (0.5, -2.2, true), (3.75, -5., false)] {
+                let bar = if main {
+                    Stroke::new(2.6_f32, accent)
+                } else {
+                    Stroke::new(2.6_f32, color)
+                };
+                p.line_segment([at(x, top), at(x, 3.6)], bar);
+            }
+        }
         View::Today | View::Week => {
             square();
             line(-6., -2., 6., -2.);

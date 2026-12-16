@@ -34,6 +34,9 @@ pub struct Task {
     pub priority: usize,
     pub checks: Vec<(bool, String)>,
     pub done: bool,
+    /// 标记完成的时刻；旧数据或未完成任务为 None。统计页的完成趋势按它归日。
+    #[serde(default)]
+    pub done_at: Option<NaiveDateTime>,
     pub start: Option<NaiveDateTime>,
     pub due: Option<NaiveDateTime>,
     pub repeat: usize,
@@ -178,6 +181,7 @@ pub enum View {
     Calendar,
     Matrix,
     Focus,
+    Stats,
     All,
     Done,
     Abandoned,
@@ -194,6 +198,7 @@ impl View {
             Self::Calendar => "日历",
             Self::Matrix => "四象限",
             Self::Focus => "番茄专注",
+            Self::Stats => "统计",
             Self::All => "全部待办",
             Self::Done => "已完成",
             Self::Abandoned => "已放弃",
@@ -225,7 +230,7 @@ impl Task {
             View::Calendar => first
                 .zip(last)
                 .is_some_and(|(a, b)| a <= today && today <= b),
-            View::Done | View::Abandoned | View::Notes | View::Focus => false,
+            View::Done | View::Abandoned | View::Notes | View::Focus | View::Stats => false,
             View::Inbox => self.list.is_empty(),
             View::List(s) => *s == self.list,
             View::Tag(s) => self.labels().any(|x| x == s),
@@ -365,6 +370,7 @@ impl Data {
     pub fn toggle(&mut self, id: Id, now: NaiveDateTime) {
         let t = self.get(id).unwrap().clone();
         self.edit(id).done = !t.done;
+        self.edit(id).done_at = if t.done { None } else { Some(now) };
         if !t.done {
             let delta = t.shift(now);
             self.edit(id).repeat = 0;
@@ -375,6 +381,7 @@ impl Data {
                 next.due = next.due.map(|d| d + delta);
                 next.notified = false;
                 next.snooze = None;
+                next.done_at = None;
                 if next.repeat == 10 {
                     next.review_step += 1;
                     if next.review_step == 6 {

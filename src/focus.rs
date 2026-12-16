@@ -262,7 +262,7 @@ impl App {
         }
     }
     /// 从专注记录跳回任务：按任务当前归属选一个能看到它的视图。
-    fn open_task(&mut self, id: Id) {
+    pub(super) fn open_task(&mut self, id: Id) {
         let Some(t) = self.data.get(id) else {
             return;
         };

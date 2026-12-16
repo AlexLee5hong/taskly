@@ -10,6 +10,7 @@ mod search;
 mod settings;
 #[cfg(windows)]
 mod settings_windows;
+mod stats;
 mod task_menu;
 mod theme;
 use theme::*;
@@ -115,6 +116,8 @@ struct App {
     matrix_drafts: [String; 4],
     /// 四象限是否显示各象限顶部的快捷新增输入框，默认关闭。
     matrix_show_add: bool,
+    /// 统计页当前分页：总览 / 任务 / 专注。
+    stats_tab: stats::Tab,
 }
 fn stamp(d: Option<NaiveDateTime>) -> String {
     d.map(|x| x.format(FMT).to_string()).unwrap_or_default()
@@ -187,6 +190,7 @@ impl App {
             matrix_drag: None,
             matrix_drafts: Default::default(),
             matrix_show_add: false,
+            stats_tab: Default::default(),
         }
     }
     fn select(&mut self, id: Id) {
@@ -296,6 +300,7 @@ impl App {
             View::Calendar => return self.calendar_view(ui, now),
             View::Matrix => return self.matrix(ui, now),
             View::Focus => return self.focus_view(ui, now),
+            View::Stats => return self.stats_view(ui, now),
             _ => {}
         }
         let today = now.date();

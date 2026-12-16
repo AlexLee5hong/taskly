@@ -46,12 +46,6 @@ fn step(d: NaiveDate, scale: Scale, forward: bool) -> NaiveDate {
         d
     }
 }
-const COLORS: [Color32; 4] = [
-    RED,
-    Color32::from_rgb(246, 190, 76),
-    BLUE,
-    Color32::from_rgb(61, 205, 167),
-];
 const TITLES: [&str; 4] = ["重要且紧急", "重要不紧急", "不重要但紧急", "不重要不紧急"];
 const GROUPS: [&str; 6] = ["已逾期", "今天", "未来七天", "更晚", "无日期", "已完成"];
 /// 各象限对应的重要程度（与旗子/象限颜色一致）：重要且紧急→高，重要不紧急→中，
@@ -121,7 +115,12 @@ mod tests {
         app.calendar.focus = Some(now.date());
         let ctx = Context::default();
         configure(&ctx);
-        fn frame(app: &mut App, ctx: &Context, now: NaiveDateTime, events: Vec<Event>) -> FullOutput {
+        fn frame(
+            app: &mut App,
+            ctx: &Context,
+            now: NaiveDateTime,
+            events: Vec<Event>,
+        ) -> FullOutput {
             ctx.run(
                 RawInput {
                     events,
@@ -186,7 +185,8 @@ mod tests {
     }
     #[test]
     fn drag_to_quadrant_rewrites_priority_and_dates() {
-        let path = std::env::temp_dir().join(format!("taskly-quadrant-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("taskly-quadrant-{}.json", std::process::id()));
         let (db, mut data) = open(&path).unwrap();
         let now = read_date("2026-12-13 12:00").unwrap();
         let id = data.add(Task {
@@ -249,7 +249,12 @@ mod tests {
         app.view = View::Matrix;
         let ctx = Context::default();
         configure(&ctx);
-        fn frame(app: &mut App, ctx: &Context, now: NaiveDateTime, events: Vec<Event>) -> FullOutput {
+        fn frame(
+            app: &mut App,
+            ctx: &Context,
+            now: NaiveDateTime,
+            events: Vec<Event>,
+        ) -> FullOutput {
             ctx.run(
                 RawInput {
                     events,
@@ -273,7 +278,9 @@ mod tests {
             out.shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    Shape::Text(t) if t.galley.text() == title => Some(t.pos + t.galley.size() * 0.5),
+                    Shape::Text(t) if t.galley.text() == title => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("四象限里找不到 {title}"))
@@ -295,11 +302,7 @@ mod tests {
                 })
                 .collect();
             assert_eq!(rects.len(), 4);
-            rects.sort_by(|a, b| {
-                (a.min.y, a.min.x)
-                    .partial_cmp(&(b.min.y, b.min.x))
-                    .unwrap()
-            });
+            rects.sort_by(|a, b| (a.min.y, a.min.x).partial_cmp(&(b.min.y, b.min.x)).unwrap());
             rects[n].center()
         }
         let first = frame(&mut app, &ctx, now, vec![]);
@@ -334,7 +337,8 @@ mod tests {
     }
     #[test]
     fn add_task_from_each_quadrant() {
-        let path = std::env::temp_dir().join(format!("taskly-add-quadrant-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("taskly-add-quadrant-{}.json", std::process::id()));
         let (db, data) = open(&path).unwrap();
         let now = read_date("2026-12-15 12:00").unwrap();
         let mut app = App::new(db, data);
@@ -361,7 +365,8 @@ mod tests {
     }
     #[test]
     fn matrix_renders_add_inputs() {
-        let path = std::env::temp_dir().join(format!("taskly-matrix-input-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("taskly-matrix-input-{}.json", std::process::id()));
         let (db, data) = open(&path).unwrap();
         let mut app = App::new(db, data);
         app.view = View::Matrix;
@@ -374,7 +379,9 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    CentralPanel::default().show(ctx, |ui| app.center(ui, read_date("2026-12-15 12:00").unwrap()));
+                    CentralPanel::default().show(ctx, |ui| {
+                        app.center(ui, read_date("2026-12-15 12:00").unwrap())
+                    });
                 },
             )
         };
@@ -484,7 +491,7 @@ impl App {
                 Label::new(
                     RichText::new("中、高优先级为重要 · 今天及以前到期为紧急 · 拖到别的象限可改判")
                         .small()
-                        .color(DIM),
+                        .color(dim(ui)),
                 )
                 .truncate(),
             )
@@ -521,13 +528,20 @@ impl App {
             let origin = area.min + vec2((q % 2) as f32 * half.x, (q / 2) as f32 * half.y);
             let rect = Rect::from_min_size(origin, half).shrink(4.);
             let hot = lifting && pointer.is_some_and(|p| rect.contains(p));
-            ui.painter()
-                .rect_filled(rect, 8., Color32::from_gray(if hot { 44 } else { 35 }));
+            ui.painter().rect_filled(
+                rect,
+                8.,
+                if hot {
+                    active(ui)
+                } else {
+                    ui.visuals().faint_bg_color
+                },
+            );
             if hot {
                 ui.painter().rect_stroke(
                     rect,
                     8.,
-                    Stroke::new(1.6_f32, COLORS[q]),
+                    Stroke::new(1.6_f32, priority_colors(ui)[3 - q]),
                     StrokeKind::Inside,
                 );
             }
@@ -540,9 +554,9 @@ impl App {
                 ui.label(
                     RichText::new(format!("{}  {}", q + 1, TITLES[q]))
                         .strong()
-                        .color(COLORS[q]),
+                        .color(priority_colors(ui)[3 - q]),
                 );
-                ui.colored_label(DIM, count.to_string());
+                ui.colored_label(dim(ui), count.to_string());
             });
             if self.matrix_show_add
                 && input(
@@ -561,7 +575,7 @@ impl App {
                 .auto_shrink([false, false])
                 .show(&mut card, |ui| {
                     if groups.iter().all(Vec::is_empty) {
-                        ui.colored_label(DIM, "暂无任务");
+                        ui.colored_label(dim(ui), "暂无任务");
                     }
                     for (g, ids) in groups.into_iter().enumerate() {
                         if ids.is_empty() {
@@ -582,7 +596,7 @@ impl App {
                     }
                 });
         }
-        if self.settings.is_none() {
+        if !self.modal_open() {
             self.matrix_drop(ui, &layout, &quads, now);
         }
     }
@@ -757,7 +771,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 name,
                 FontId::proportional(12.),
-                DIM,
+                dim(ui),
             );
         }
         for i in 0..weeks * 7 {
@@ -766,31 +780,40 @@ impl App {
             let rect = Rect::from_min_size(origin, vec2(w, h)).shrink(0.6);
             let muted = self.calendar.scale == Scale::Month && day.month() != d.month();
             let bg = if day == d {
-                ACTIVE
+                active(ui)
             } else if i % 7 >= 5 {
-                Color32::from_gray(35)
+                ui.visuals().faint_bg_color
             } else {
-                Color32::from_gray(30)
+                ui.visuals().window_fill
             };
             ui.painter().rect_filled(rect, 2., bg);
             if drag.is_some() && pointer.is_some_and(|x| rect.contains(x)) {
                 target = Some(day);
-                ui.painter()
-                    .rect_filled(rect, 2., Color32::from_rgb(34, 45, 62));
-                ui.painter()
-                    .rect_stroke(rect, 2., Stroke::new(1.5_f32, BLUE), StrokeKind::Inside);
+                ui.painter().rect_filled(rect, 2., active(ui));
+                ui.painter().rect_stroke(
+                    rect,
+                    2.,
+                    Stroke::new(1.5_f32, accent(ui)),
+                    StrokeKind::Inside,
+                );
             }
             let p = ui.painter().with_clip_rect(rect);
             let center = rect.min + vec2(15., 12.);
             if day == today {
-                p.circle_filled(center, 10., Color32::from_rgb(55, 105, 210));
+                p.circle_filled(center, 10., accent(ui));
             }
             p.text(
                 center,
                 Align2::CENTER_CENTER,
                 day.day().to_string(),
                 FontId::proportional(12.),
-                if muted && day != today { DIM } else { INK },
+                if day == today {
+                    ui.visuals().panel_fill
+                } else if muted {
+                    dim(ui)
+                } else {
+                    ink(ui)
+                },
             );
             if day.day() == 1 || (i == 0 && day.month() != d.month()) {
                 p.text(
@@ -798,7 +821,7 @@ impl App {
                     Align2::RIGHT_CENTER,
                     format!("{}月", day.month()),
                     FontId::proportional(11.),
-                    DIM,
+                    dim(ui),
                 );
             }
             let ids = self.events(day);
@@ -827,7 +850,7 @@ impl App {
                     Align2::LEFT_CENTER,
                     format!(" +{} 项", ids.len() - shown),
                     FontId::proportional(12.),
-                    BLUE,
+                    accent(ui),
                 );
             }
             if (1900..=9900).contains(&day.year()) && (head.clicked() || rest.clicked()) {
@@ -857,9 +880,9 @@ impl App {
                         stamp(t.due)
                     ));
                 let color = if t.done {
-                    DIM
+                    dim(ui)
                 } else {
-                    COLORS[3 - t.priority.min(3)]
+                    priority_colors(ui)[t.priority.min(3)]
                 };
                 p.rect_filled(
                     r,
@@ -867,9 +890,9 @@ impl App {
                     color.gamma_multiply(if lifted {
                         0.12
                     } else if res.hovered() || self.selected == id {
-                        0.6
+                        0.22
                     } else {
-                        0.34
+                        0.13
                     }),
                 );
                 p.rect_filled(Rect::from_min_size(r.min, vec2(3., r.height())), 2., color);
@@ -885,7 +908,7 @@ impl App {
                             Align2::RIGHT_CENTER,
                             time.format("%H:%M").to_string(),
                             FontId::proportional(11.),
-                            INK,
+                            ink(ui),
                         );
                         text.max.x -= 36.;
                     }
@@ -895,12 +918,12 @@ impl App {
                     Align2::LEFT_CENTER,
                     &t.title,
                     FontId::proportional(12.),
-                    if t.done || muted { DIM } else { INK },
+                    if t.done || muted { dim(ui) } else { ink(ui) },
                 );
                 if t.done {
                     p.line_segment(
                         [text.left_center(), text.right_center()],
-                        Stroke::new(1_f32, DIM),
+                        Stroke::new(1_f32, dim(ui)),
                     );
                 }
                 if res.drag_started() {
@@ -928,7 +951,8 @@ impl App {
             }
         }
         // 松手：落点仍在日历网格内才生效，拖到外面等于取消。
-        let released = stopped || (self.calendar.drag.is_some() && ui.input(|i| i.pointer.any_released()));
+        let released =
+            stopped || (self.calendar.drag.is_some() && ui.input(|i| i.pointer.any_released()));
         if released {
             let to = match pointer {
                 Some(p) if !area.contains(p) => None,
@@ -964,13 +988,14 @@ impl App {
 }
 /// 拖拽时跟随指针的浮动标签（日历改期与列表排序共用）。
 pub(super) fn drag_ghost(ui: &Ui, t: &Task, pos: Pos2) {
-    let painter = ui
-        .ctx()
-        .layer_painter(LayerId::new(Order::Tooltip, eframe::egui::Id::new("calendar-drag")));
-    let galley = painter.layout_no_wrap(t.title.clone(), FontId::proportional(12.), INK);
+    let painter = ui.ctx().layer_painter(LayerId::new(
+        Order::Tooltip,
+        eframe::egui::Id::new("calendar-drag"),
+    ));
+    let galley = painter.layout_no_wrap(t.title.clone(), FontId::proportional(12.), ink(ui));
     let pad = vec2(8., 5.);
     let rect = Rect::from_min_size(pos + vec2(12., 10.), galley.size() + pad * 2.);
-    painter.rect_filled(rect, 4., Color32::from_gray(62));
-    painter.rect_stroke(rect, 4., Stroke::new(1_f32, BLUE), StrokeKind::Inside);
-    painter.galley(rect.min + pad, galley, INK);
+    painter.rect_filled(rect, 4., ui.visuals().window_fill);
+    painter.rect_stroke(rect, 4., Stroke::new(1_f32, accent(ui)), StrokeKind::Inside);
+    painter.galley(rect.min + pad, galley, ink(ui));
 }

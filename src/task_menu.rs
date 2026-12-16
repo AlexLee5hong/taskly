@@ -103,7 +103,7 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(4., 2.);
             ui.spacing_mut().interact_size.y = 24.;
             ui.spacing_mut().button_padding = vec2(7., 3.);
-            ui.label(RichText::new("日期").small().color(DIM));
+            ui.label(RichText::new("日期").small().color(dim(ui)));
             ui.horizontal(|ui| {
                 let today = now.date();
                 for (name, offset) in [
@@ -133,7 +133,7 @@ impl App {
                     }
                 });
             });
-            ui.label(RichText::new("优先级").small().color(DIM));
+            ui.label(RichText::new("优先级").small().color(dim(ui)));
             if let Some(p) = priority_flags(ui, t.priority) {
                 self.data.edit(id).priority = p;
                 ui.close_menu();
@@ -275,7 +275,10 @@ impl App {
                 self.data.edit(id).note = !t.note;
                 self.select(id);
             }
-            if ui.button(RichText::new("删除").color(RED)).clicked() {
+            if ui
+                .button(RichText::new("删除").color(ui.visuals().error_fg_color))
+                .clicked()
+            {
                 self.delete = id;
                 ui.close_menu();
             }
@@ -327,10 +330,7 @@ impl App {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            if ui
-                .add(Button::new("保存").fill(Color32::from_rgb(62, 96, 201)))
-                .clicked()
-            {
+            if ui.add(primary(ui, RichText::new("保存"))).clicked() {
                 self.data.edit(id).tags = m.tags.iter().cloned().collect::<Vec<_>>().join(" ");
                 ui.close_menu();
             }
@@ -410,7 +410,8 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    CentralPanel::default().show(ctx, |ui| app.rows(ui, vec![a, b], now, RowMode::Plain));
+                    CentralPanel::default()
+                        .show(ctx, |ui| app.rows(ui, vec![a, b], now, RowMode::Plain));
                 },
             )
         };

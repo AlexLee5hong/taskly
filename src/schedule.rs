@@ -2,8 +2,6 @@ use super::*;
 use chrono::{Datelike, Duration, Months, NaiveTime};
 use tyme4rs::tyme::{solar::SolarDay, Culture};
 
-const BLUE: Color32 = Color32::from_rgb(76, 116, 255);
-const LINK: Color32 = Color32::from_rgb(128, 165, 255);
 const WEEK: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 fn solar(d: NaiveDate) -> SolarDay {
     SolarDay::from_ymd(d.year() as _, d.month() as _, d.day() as _)
@@ -332,7 +330,7 @@ impl Picker {
                 Align2::CENTER_CENTER,
                 name,
                 FontId::proportional(12.),
-                DIM,
+                dim(ui),
             );
         }
         for (i, cell) in cells.iter().enumerate() {
@@ -349,20 +347,20 @@ impl Picker {
             let painter = ui.painter();
             let selected = d == selected_day || last == Some(d);
             if selected {
-                painter.circle_filled(p, 18., BLUE);
+                painter.circle_filled(p, 18., accent(ui));
             } else if response.hovered() && !disabled
                 || last.is_some_and(|end| selected_day < d && d < end)
             {
-                painter.rect_filled(rect, 5., Color32::from_rgb(49, 61, 88));
+                painter.rect_filled(rect, 5., active(ui));
             }
             let color = if selected {
-                Color32::WHITE
+                ui.visuals().panel_fill
             } else if d == today {
-                LINK
+                accent(ui)
             } else if disabled || d.month() != month.month() {
-                Color32::from_gray(120)
+                dim(ui)
             } else {
-                Color32::from_gray(233)
+                ink(ui)
             };
             painter.text(
                 p - vec2(0., 6.),
@@ -377,7 +375,7 @@ impl Picker {
                 &cell.caption,
                 FontId::proportional(9.),
                 if cell.festival && !selected {
-                    Color32::from_rgb(255, 183, 81)
+                    ui.visuals().warn_fg_color
                 } else {
                     color
                 },
@@ -388,7 +386,7 @@ impl Picker {
                     q,
                     6.,
                     if work {
-                        RED
+                        rgb(0xb62534)
                     } else {
                         Color32::from_rgb(17, 131, 102)
                     },
@@ -424,13 +422,9 @@ impl Picker {
         let p = ui.painter();
         let c = r.left_center() + vec2(17., 0.);
         if response.hovered() || self.menu == menu {
-            p.rect_filled(r, 8., Color32::from_gray(48));
+            p.rect_filled(r, 8., hover(ui));
         }
-        let color = if active {
-            LINK
-        } else {
-            Color32::from_gray(210)
-        };
+        let color = if active { accent(ui) } else { ink(ui) };
         let stroke = Stroke::new(1.5_f32, color);
         let line = |x, y, a, b| {
             p.line_segment([c + vec2(x, y), c + vec2(a, b)], stroke);
@@ -474,7 +468,7 @@ impl Picker {
                 Align2::CENTER_CENTER,
                 "×",
                 FontId::proportional(19.),
-                DIM,
+                dim(ui),
             );
             if ui
                 .interact(
@@ -491,7 +485,7 @@ impl Picker {
         } else {
             p.add(Shape::line(
                 vec![x + vec2(-2., -5.), x + vec2(3., 0.), x + vec2(-2., 5.)],
-                Stroke::new(1_f32, DIM),
+                Stroke::new(1_f32, dim(ui)),
             ));
         }
         if response.clicked() {
@@ -772,11 +766,11 @@ impl Picker {
                     });
                     let count = self.count.trim().parse::<u32>().ok().filter(|n| *n > 0);
                     if count.is_none() {
-                        ui.colored_label(RED, "请输入正整数");
+                        ui.colored_label(ui.visuals().error_fg_color, "请输入正整数");
                     }
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(count.is_some(), Button::new("确定").fill(BLUE))
+                            .add_enabled(count.is_some(), primary(ui, RichText::new("确定")))
                             .clicked()
                         {
                             self.end = RepeatEnd::Count(count.unwrap());
@@ -905,9 +899,9 @@ mod tests {
 
 pub fn editor(ui: &mut Ui, t: &mut Task, state: &mut Option<Picker>, now: NaiveDateTime) {
     let color = if t.start.or(t.due).is_some() {
-        LINK
+        accent(ui)
     } else {
-        DIM
+        dim(ui)
     };
     let mut text = summary(t);
     if t.alert.is_some() {
@@ -927,7 +921,7 @@ pub fn editor(ui: &mut Ui, t: &mut Task, state: &mut Option<Picker>, now: NaiveD
         }
     }
     let (rect, calendar) = ui.allocate_exact_size(vec2(18., 22.), Sense::click());
-    icon(ui.painter(), rect.center(), &View::Calendar, color);
+    icon(ui, rect.center(), &View::Calendar, color);
     let label = ui.add(
         Label::new(RichText::new(&text).color(color))
             .truncate()
@@ -953,13 +947,12 @@ pub fn editor(ui: &mut Ui, t: &mut Task, state: &mut Option<Picker>, now: NaiveD
         .fixed_pos(anchor.rect.left_bottom() + vec2(0., 4.))
         .show(ui.ctx(), |ui| {
             Frame::popup(ui.style())
-                .fill(Color32::from_gray(36))
+                .fill(ui.visuals().window_fill)
                 .corner_radius(14)
                 .inner_margin(12)
                 .show(ui, |ui| {
                     ui.set_width(300.);
                     ui.spacing_mut().item_spacing = vec2(6., 4.);
-                    ui.visuals_mut().selection.bg_fill = BLUE;
                     ScrollArea::vertical()
                         .max_height(
                             (ui.ctx().screen_rect().height() - anchor.rect.bottom() - 108.)
@@ -968,16 +961,14 @@ pub fn editor(ui: &mut Ui, t: &mut Task, state: &mut Option<Picker>, now: NaiveD
                         .show(ui, |ui| p.body(ui, now.date()));
                     let valid = p.values();
                     if let Err(e) = &valid {
-                        ui.colored_label(RED, e.to_string());
+                        ui.colored_label(ui.visuals().error_fg_color, e.to_string());
                     }
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled(
                                 valid.is_ok() && !matches!(p.menu, Menu::EndCount | Menu::EndDate),
-                                Button::new(RichText::new("确定").color(Color32::WHITE))
-                                    .fill(BLUE)
-                                    .min_size(vec2(132., 30.)),
+                                primary(ui, RichText::new("确定")).min_size(vec2(132., 30.)),
                             )
                             .clicked()
                         {

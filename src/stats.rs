@@ -11,15 +11,37 @@ pub(super) enum Tab {
     Focus,
 }
 
-const CARD: Color32 = Color32::from_gray(32);
-const GRID: Color32 = Color32::from_gray(46);
-const TRACK: Color32 = Color32::from_gray(44);
-const MINT: Color32 = Color32::from_rgb(61, 205, 167);
-const AMBER: Color32 = Color32::from_rgb(241, 179, 63);
-const PURPLE: Color32 = Color32::from_rgb(202, 135, 241);
-const CYAN: Color32 = Color32::from_rgb(86, 182, 214);
-const PALETTE: [Color32; 6] = [BLUE, AMBER, MINT, RED, PURPLE, CYAN];
 const GAP: f32 = 14.;
+
+/// 涨/跌/持平的语义色由当前皮肤决定，纯计算函数只返回语气，渲染时再取色。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tone {
+    Up,
+    Down,
+    Flat,
+}
+
+fn tone_color(ui: &Ui, tone: Tone) -> Color32 {
+    match tone {
+        Tone::Up => priority_colors(ui)[0],
+        Tone::Down => ui.visuals().error_fg_color,
+        Tone::Flat => dim(ui),
+    }
+}
+
+/// 图例 / 圆环共用的分类色板，跟随皮肤的强调色与语义色。
+fn palette(ui: &Ui) -> [Color32; 6] {
+    let v = ui.visuals();
+    let pc = priority_colors(ui);
+    [
+        accent(ui),
+        v.warn_fg_color,
+        pc[0],
+        v.error_fg_color,
+        if v.dark_mode { rgb(0xca87f1) } else { rgb(0x8340ac) },
+        if v.dark_mode { rgb(0x56b6d6) } else { rgb(0x0f6f8c) },
+    ]
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum ChartKind {
@@ -140,9 +162,9 @@ fn day_label(day: NaiveDate, today: NaiveDate) -> String {
 }
 
 /// "↑ 比前一天多 2 个" / "↓ 比前一天少 10m" / "与前一天持平"。
-fn compare_text(cur: u64, prev: u64, span: &str, is_time: bool) -> (String, Color32) {
+fn compare_text(cur: u64, prev: u64, span: &str, is_time: bool) -> (String, Tone) {
     if cur == prev {
-        return (format!("与{span}持平"), DIM);
+        return (format!("与{span}持平"), Tone::Flat);
     }
     let up = cur > prev;
     let diff = if up { cur - prev } else { prev - cur };
@@ -156,13 +178,14 @@ fn compare_text(cur: u64, prev: u64, span: &str, is_time: bool) -> (String, Colo
         if up { "↑" } else { "↓" },
         if up { "多" } else { "少" }
     );
-    (text, if up { MINT } else { RED })
+    (text, if up { Tone::Up } else { Tone::Down })
 }
 
-/// 统一卡片容器：深色圆角底，固定宽高，内容自己在里面排。
+/// 统一卡片容器：暗色 / 浅色皮肤下的抬升底色，固定宽高，内容自己在里面排。
 fn card<R>(ui: &mut Ui, w: f32, h: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let fill = ui.visuals().faint_bg_color;
     Frame::new()
-        .fill(CARD)
+        .fill(fill)
         .corner_radius(10.)
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
@@ -175,25 +198,26 @@ fn card<R>(ui: &mut Ui, w: f32, h: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 fn card_head(ui: &mut Ui, w: f32, title: &str, right: Option<&str>) {
     let (r, _) = ui.allocate_exact_size(vec2(w, 22.), Sense::hover());
+    let (title_color, pill_fill, sub_color) = (ink(ui), ui.visuals().widgets.inactive.weak_bg_fill, dim(ui));
     let p = ui.painter();
     p.text(
         pos2(r.left(), r.center().y),
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(14.),
-        INK,
+        title_color,
     );
     if let Some(text) = right {
-        let g = p.layout_no_wrap(text.to_owned(), FontId::proportional(11.), DIM);
+        let g = p.layout_no_wrap(text.to_owned(), FontId::proportional(11.), sub_color);
         let pill = Rect::from_min_size(
             pos2(r.right() - g.size().x - 16., r.center().y - 10.),
             vec2(g.size().x + 16., 20.),
         );
-        p.rect_filled(pill, 10., Color32::from_gray(46));
+        p.rect_filled(pill, 10., pill_fill);
         p.galley(
             pos2(pill.left() + 8., pill.center().y - g.size().y / 2.),
             g,
-            DIM,
+            sub_color,
         );
     }
 }
@@ -206,9 +230,9 @@ fn stat_block(
     value: &str,
     label: &str,
     sub: Option<(&str, Color32)>,
-    accent: Color32,
 ) {
     let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let (accent_color, label_color) = (accent(ui), dim(ui));
     let p = ui.painter();
     let cx = r.center().x;
     p.text(
@@ -216,14 +240,14 @@ fn stat_block(
         Align2::CENTER_CENTER,
         value,
         FontId::proportional(23.),
-        accent,
+        accent_color,
     );
     p.text(
         pos2(cx, r.top() + h * 0.62),
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(11.5),
-        DIM,
+        label_color,
     );
     if let Some((text, color)) = sub {
         p.text(
@@ -247,6 +271,11 @@ fn chart(
     color: Color32,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(w, h.max(60.)), Sense::hover());
+    let (grid_color, text_color, empty_bar) = (
+        line_color(ui),
+        dim(ui),
+        ui.visuals().widgets.inactive.weak_bg_fill,
+    );
     let p = ui.painter();
     let (pad_l, pad_r, pad_t, pad_b) = (38., 10., 6., 20.);
     let plot = Rect::from_min_max(
@@ -257,7 +286,7 @@ fn chart(
     for i in 0..=4 {
         let frac = i as f32 / 4.;
         let y = plot.bottom() - frac * plot.height();
-        p.hline(plot.x_range(), y, Stroke::new(1_f32, GRID));
+        p.hline(plot.x_range(), y, Stroke::new(1_f32, grid_color));
         let v = max * frac;
         let text = match unit {
             Unit::Count => format!("{}", v.round() as i64),
@@ -268,7 +297,7 @@ fn chart(
             Align2::RIGHT_CENTER,
             text,
             FontId::proportional(10.5),
-            DIM,
+            text_color,
         );
     }
     let n = values.len().max(1);
@@ -281,7 +310,7 @@ fn chart(
                 Align2::CENTER_CENTER,
                 lab,
                 FontId::proportional(10.5),
-                DIM,
+                text_color,
             );
         }
     }
@@ -306,7 +335,7 @@ fn chart(
                             pos2(x + bw / 2., plot.bottom()),
                         ),
                         1.,
-                        Color32::from_gray(64),
+                        empty_bar,
                     );
                 }
             }
@@ -362,12 +391,13 @@ fn chart_card(
     let mut chart_h = h - 32. - 22. - 4.;
     if let Some(s) = sub {
         let (r, _) = ui.allocate_exact_size(vec2(w, 18.), Sense::hover());
+        let sub_color = dim(ui);
         ui.painter().text(
             pos2(r.left(), r.center().y),
             Align2::LEFT_CENTER,
             s,
             FontId::proportional(11.),
-            DIM,
+            sub_color,
         );
         chart_h -= 18.;
     }
@@ -377,22 +407,27 @@ fn chart_card(
 /// 圆环图：parts 已按数值降序，颜色按索引从调色板取。
 fn donut(ui: &mut Ui, size: f32, parts: &[(String, f32, Color32)], center: &str) {
     let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let (empty_track, text_color, center_color) = (
+        ui.visuals().widgets.inactive.weak_bg_fill,
+        dim(ui),
+        ink(ui),
+    );
     let p = ui.painter();
     let c = r.center();
     let rad = size * 0.5 - 10.;
     let total: f32 = parts.iter().map(|x| x.1).sum();
     if total <= 0. {
-        p.circle_stroke(c, rad, Stroke::new(16., Color32::from_gray(54)));
+        p.circle_stroke(c, rad, Stroke::new(16_f32, empty_track));
         p.text(
             c,
             Align2::CENTER_CENTER,
             "暂无数据",
             FontId::proportional(12.5),
-            DIM,
+            text_color,
         );
         return;
     }
-    let thick = 16.;
+    let thick = 16_f32;
     let mut start = -std::f32::consts::FRAC_PI_2;
     let gap = if parts.len() > 1 { 0.035 } else { 0. };
     for (_, v, col) in parts {
@@ -420,12 +455,13 @@ fn donut(ui: &mut Ui, size: f32, parts: &[(String, f32, Color32)], center: &str)
         Align2::CENTER_CENTER,
         center,
         FontId::proportional(15.),
-        INK,
+        center_color,
     );
 }
 
 fn legend_item(ui: &mut Ui, w: f32, name: &str, value: &str, color: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(w, 22.), Sense::hover());
+    let (name_color, value_color) = (ink(ui), dim(ui));
     let p = ui.painter();
     p.circle_filled(pos2(r.left() + 5., r.center().y), 3.5, color);
     let clip = p.with_clip_rect(Rect::from_min_max(
@@ -437,14 +473,14 @@ fn legend_item(ui: &mut Ui, w: f32, name: &str, value: &str, color: Color32) {
         Align2::LEFT_CENTER,
         name,
         FontId::proportional(12.),
-        INK,
+        name_color,
     );
     p.text(
         pos2(r.right(), r.center().y),
         Align2::RIGHT_CENTER,
         value,
         FontId::proportional(11.),
-        DIM,
+        value_color,
     );
 }
 
@@ -462,10 +498,11 @@ fn donut_card(
 ) {
     card_head(ui, w, title, right);
     ui.add_space(10.);
+    let pal = palette(ui);
     let colored: Vec<(String, f32, Color32)> = parts
         .iter()
         .enumerate()
-        .map(|(i, (n, v))| (n.clone(), *v, PALETTE[i % PALETTE.len()]))
+        .map(|(i, (n, v))| (n.clone(), *v, pal[i % pal.len()]))
         .collect();
     let total: f32 = parts.iter().map(|p| p.1).sum();
     ui.horizontal(|ui| {
@@ -476,7 +513,8 @@ fn donut_card(
             let legend_w = (w - size - 14.).max(40.);
             if parts.is_empty() {
                 ui.add_space(8.);
-                ui.colored_label(DIM, empty_hint);
+                let c = dim(ui);
+                ui.colored_label(c, empty_hint);
             } else {
                 for (i, (name, v)) in parts.iter().take(5).enumerate() {
                     let pct = if total > 0. {
@@ -489,11 +527,12 @@ fn donut_card(
                         legend_w,
                         name,
                         &format!("{} · {:.0}%", format_value(*v), pct),
-                        PALETTE[i % PALETTE.len()],
+                        pal[i % pal.len()],
                     );
                 }
                 if parts.len() > 5 {
-                    ui.colored_label(DIM, format!("其余 {} 项", parts.len() - 5));
+                    let c = dim(ui);
+                    ui.colored_label(c, format!("其余 {} 项", parts.len() - 5));
                 }
             }
         });
@@ -516,8 +555,9 @@ impl App {
             let total = ui.available_width();
             let pill_w = 3. * 68. + 2. * 2. + 6.;
             ui.add_space(((total - pill_w) * 0.5).max(0.));
+            let pill_fill = ui.visuals().faint_bg_color;
             Frame::new()
-                .fill(Color32::from_gray(34))
+                .fill(pill_fill)
                 .corner_radius(15.)
                 .inner_margin(Margin::symmetric(3, 3))
                 .show(ui, |ui| {
@@ -531,16 +571,16 @@ impl App {
                             let on = self.stats_tab == tab;
                             let (r, res) = ui.allocate_exact_size(vec2(68., 24.), Sense::click());
                             if on {
-                                ui.painter().rect_filled(r, 12., Color32::from_gray(60));
+                                ui.painter().rect_filled(r, 12., active(ui));
                             } else if res.hovered() {
-                                ui.painter().rect_filled(r, 12., HOVER);
+                                ui.painter().rect_filled(r, 12., hover(ui));
                             }
                             ui.painter().text(
                                 r.center(),
                                 Align2::CENTER_CENTER,
                                 label,
                                 FontId::proportional(12.5),
-                                if on { INK } else { DIM },
+                                if on { ink(ui) } else { dim(ui) },
                             );
                             if res
                                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -588,15 +628,15 @@ impl App {
                     (lists.to_string(), "清单"),
                     (fdays.to_string(), "专注天数"),
                 ] {
-                    ui.label(RichText::new(val).size(18.).strong().color(INK));
-                    ui.label(RichText::new(label).size(12.).color(DIM));
+                    ui.label(RichText::new(val).size(18.).strong().color(ink(ui)));
+                    ui.label(RichText::new(label).size(12.).color(dim(ui)));
                     ui.add_space(16.);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("累计专注 {total_focus}"))
                             .size(12.5)
-                            .color(BLUE),
+                            .color(accent(ui)),
                     );
                 });
             });
@@ -626,7 +666,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
                 for (label, val) in row {
-                    stat_block(ui, cw, 82., &val, label, None, BLUE);
+                    stat_block(ui, cw, 82., &val, label, None);
                 }
             });
         }
@@ -646,6 +686,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = GAP;
             card(ui, col, 240., |ui| self.overview_metrics(ui, inner, today));
             card(ui, col, 240., |ui| {
+                let c = accent(ui);
                 chart_card(
                     ui,
                     inner,
@@ -657,7 +698,7 @@ impl App {
                     Unit::Count,
                     &labels,
                     &done_vals,
-                    BLUE,
+                    c,
                 );
             });
         });
@@ -665,6 +706,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             card(ui, col, 240., |ui| {
+                let c = accent(ui);
                 chart_card(
                     ui,
                     inner,
@@ -676,10 +718,11 @@ impl App {
                     Unit::Seconds,
                     &labels,
                     &secs_vals,
-                    BLUE,
+                    c,
                 );
             });
             card(ui, col, 240., |ui| {
+                let c = accent(ui);
                 chart_card(
                     ui,
                     inner,
@@ -691,7 +734,7 @@ impl App {
                     Unit::Count,
                     &labels,
                     &pomo_vals,
-                    BLUE,
+                    c,
                 );
             });
         });
@@ -721,6 +764,8 @@ impl App {
             card_head(ui, w - 32., "概览", None);
             ui.add_space(4.);
             let cw = (w - 32.) / 4.;
+            let (today_tone, week_tone) = (tone_color(ui, cmp_today.1), tone_color(ui, cmp_week.1));
+            let hint = dim(ui);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
                 stat_block(
@@ -729,8 +774,7 @@ impl App {
                     74.,
                     &today_done.to_string(),
                     "今日完成",
-                    Some((&cmp_today.0, cmp_today.1)),
-                    BLUE,
+                    Some((&cmp_today.0, today_tone)),
                 );
                 stat_block(
                     ui,
@@ -738,8 +782,7 @@ impl App {
                     74.,
                     &week_done.to_string(),
                     "本周完成",
-                    Some((&cmp_week.0, cmp_week.1)),
-                    BLUE,
+                    Some((&cmp_week.0, week_tone)),
                 );
                 stat_block(
                     ui,
@@ -747,8 +790,7 @@ impl App {
                     74.,
                     &format!("{rate:.0}%"),
                     "累计完成率",
-                    Some(("已完成 / 全部任务", DIM)),
-                    BLUE,
+                    Some(("已完成 / 全部任务", hint)),
                 );
                 stat_block(
                     ui,
@@ -756,8 +798,7 @@ impl App {
                     74.,
                     &open_total.to_string(),
                     "待办中",
-                    Some(("未完成任务", DIM)),
-                    BLUE,
+                    Some(("未完成任务", hint)),
                 );
             });
         });
@@ -770,6 +811,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             card(ui, col, 240., |ui| {
+                let c = accent(ui);
                 chart_card(
                     ui,
                     inner,
@@ -781,7 +823,7 @@ impl App {
                     Unit::Count,
                     &labels,
                     &done_vals,
-                    BLUE,
+                    c,
                 );
             });
             card(ui, col, 240., |ui| {
@@ -813,6 +855,12 @@ impl App {
             let inner_w = w - 32.;
             card_head(ui, inner_w, "待办优先级分布", Some("当前待办"));
             ui.add_space(4.);
+            let (track_color, label_color, value_color) = (
+                ui.visuals().widgets.inactive.weak_bg_fill,
+                dim(ui),
+                ink(ui),
+            );
+            let flag_colors = priority_colors(ui);
             for (i, count) in open_counts.iter().enumerate() {
                 let (r, _) = ui.allocate_exact_size(vec2(inner_w, 32.), Sense::hover());
                 let p = ui.painter();
@@ -821,13 +869,13 @@ impl App {
                     Align2::LEFT_CENTER,
                     labels_p[i],
                     FontId::proportional(12.),
-                    DIM,
+                    label_color,
                 );
                 let track = Rect::from_min_max(
                     pos2(r.left() + 64., r.center().y - 6.),
                     pos2(r.right() - 54., r.center().y + 6.),
                 );
-                p.rect_filled(track, 6., TRACK);
+                p.rect_filled(track, 6., track_color);
                 let frac = if open_total > 0 {
                     *count as f32 / open_total as f32
                 } else {
@@ -841,14 +889,14 @@ impl App {
                             track.bottom(),
                         ),
                     );
-                    p.rect_filled(fill, 6., FLAG_COLORS[i]);
+                    p.rect_filled(fill, 6., flag_colors[i]);
                 }
                 p.text(
                     pos2(r.right(), r.center().y),
                     Align2::RIGHT_CENTER,
                     format!("{count} 个"),
                     FontId::proportional(12.),
-                    INK,
+                    value_color,
                 );
             }
         });
@@ -870,6 +918,7 @@ impl App {
             card_head(ui, inner_w, "概览", None);
             ui.add_space(4.);
             let cw = inner_w / 4.;
+            let (pomo_tone, secs_tone) = (tone_color(ui, cmp_pomo.1), tone_color(ui, cmp_secs.1));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
                 stat_block(
@@ -878,8 +927,7 @@ impl App {
                     72.,
                     &today_pomo.to_string(),
                     "今日番茄",
-                    Some((&cmp_pomo.0, cmp_pomo.1)),
-                    BLUE,
+                    Some((&cmp_pomo.0, pomo_tone)),
                 );
                 stat_block(
                     ui,
@@ -888,7 +936,6 @@ impl App {
                     &st.total_pomodoros.to_string(),
                     "总番茄",
                     None,
-                    BLUE,
                 );
                 stat_block(
                     ui,
@@ -896,18 +943,9 @@ impl App {
                     72.,
                     &clock(today_secs),
                     "今日专注时长",
-                    Some((&cmp_secs.0, cmp_secs.1)),
-                    BLUE,
+                    Some((&cmp_secs.0, secs_tone)),
                 );
-                stat_block(
-                    ui,
-                    cw,
-                    72.,
-                    &clock(st.total_secs),
-                    "总专注时长",
-                    None,
-                    BLUE,
-                );
+                stat_block(ui, cw, 72., &clock(st.total_secs), "总专注时长", None);
             });
         });
         ui.add_space(GAP);
@@ -973,6 +1011,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             card(ui, col, 250., |ui| {
+                let c = accent(ui);
                 chart_card(
                     ui,
                     inner,
@@ -984,10 +1023,11 @@ impl App {
                     Unit::Seconds,
                     &labels,
                     &secs_vals,
-                    BLUE,
+                    c,
                 );
             });
             card(ui, col, 250., |ui| {
+                let c = accent(ui);
                 chart_card(
                     ui,
                     inner,
@@ -999,7 +1039,7 @@ impl App {
                     Unit::Seconds,
                     &hour_labels,
                     &hours,
-                    BLUE,
+                    c,
                 );
             });
         });
@@ -1021,7 +1061,8 @@ impl App {
         list.sort_by_key(|s| std::cmp::Reverse(s.start));
         if list.is_empty() {
             ui.add_space(70.);
-            ui.vertical_centered(|ui| ui.colored_label(DIM, "还没有专注记录"));
+            let c = dim(ui);
+            ui.vertical_centered(|ui| ui.colored_label(c, "还没有专注记录"));
             return;
         }
         let mut jump = None;
@@ -1039,19 +1080,25 @@ impl App {
             if new_day {
                 last_day = Some(day);
                 let (hr, _) = ui.allocate_exact_size(vec2(w, 17.), Sense::hover());
+                let day_color = dim(ui);
                 ui.painter().text(
                     pos2(hr.left(), hr.center().y),
                     Align2::LEFT_CENTER,
                     day.format("%Y年%-m月%-d日").to_string(),
                     FontId::proportional(11.),
-                    DIM,
+                    day_color,
                 );
             }
             let (row, res) = ui.allocate_exact_size(vec2(w, 34.), Sense::click());
             if res.hovered() {
-                ui.painter().rect_filled(row, 6., HOVER);
+                ui.painter().rect_filled(row, 6., hover(ui));
             }
-            let accent = if s.pomodoro { BLUE } else { AMBER };
+            let accent = if s.pomodoro {
+                accent(ui)
+            } else {
+                ui.visuals().warn_fg_color
+            };
+            let (text_dim, text_ink) = (dim(ui), ink(ui));
             let p = ui.painter();
             let c = pos2(row.left() + 9., row.top() + 17.);
             p.circle_stroke(c, 5., Stroke::new(1.3_f32, accent));
@@ -1069,7 +1116,7 @@ impl App {
                 Align2::LEFT_CENTER,
                 format!("{} - {}", s.start.format("%H:%M"), end.format("%H:%M")),
                 FontId::proportional(10.5),
-                DIM,
+                text_dim,
             );
             let clip = p.with_clip_rect(Rect::from_min_max(
                 pos2(tx, row.top() + 17.),
@@ -1080,14 +1127,14 @@ impl App {
                 Align2::LEFT_CENTER,
                 &title,
                 FontId::proportional(12.5),
-                if s.task == 0 { DIM } else { INK },
+                if s.task == 0 { text_dim } else { text_ink },
             );
             p.text(
                 pos2(row.right() - 4., c.y),
                 Align2::RIGHT_CENTER,
                 clock(u64::from(s.secs)),
                 FontId::proportional(11.5),
-                DIM,
+                text_dim,
             );
             if res
                 .on_hover_cursor(if s.task == 0 {
@@ -1124,6 +1171,16 @@ impl App {
             *secs_by_day.entry(s.start.date()).or_default() += u64::from(s.secs);
         }
         let p = ui.painter();
+        let text_color = dim(ui);
+        let acc = accent(ui);
+        let tint = |alpha: u8| Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), alpha);
+        let shades = [
+            ui.visuals().widgets.inactive.weak_bg_fill,
+            tint(64),
+            tint(120),
+            tint(190),
+            acc,
+        ];
         let left = area.left() + (((area.width() - 24.) - grid_w) * 0.5).max(0.) + 24.;
         let top = area.top() + 16.;
         let mut last_month = 0;
@@ -1136,7 +1193,7 @@ impl App {
                     Align2::LEFT_CENTER,
                     format!("{last_month}月"),
                     FontId::proportional(10.),
-                    DIM,
+                    text_color,
                 );
             }
         }
@@ -1146,16 +1203,9 @@ impl App {
                 Align2::RIGHT_CENTER,
                 label,
                 FontId::proportional(9.5),
-                DIM,
+                text_color,
             );
         }
-        let shades = [
-            Color32::from_gray(48),
-            Color32::from_rgb(45, 66, 100),
-            Color32::from_rgb(58, 93, 143),
-            Color32::from_rgb(82, 134, 204),
-            BLUE,
-        ];
         for col in 0..weeks {
             for row in 0..7 {
                 let day = start + Duration::days(col * 7 + row as i64);
@@ -1204,7 +1254,7 @@ impl App {
             Align2::LEFT_CENTER,
             "少",
             FontId::proportional(10.),
-            DIM,
+            text_color,
         );
         x += 16.;
         for c in shades {
@@ -1216,7 +1266,7 @@ impl App {
             Align2::LEFT_CENTER,
             "多",
             FontId::proportional(10.),
-            DIM,
+            text_color,
         );
     }
 }
@@ -1309,13 +1359,13 @@ mod tests {
 
     #[test]
     fn comparison_and_axis_helpers() {
-        assert_eq!(compare_text(3, 3, "前一天", false).0, "与前一天持平");
-        let (t, c) = compare_text(4, 2, "前一天", false);
+        assert_eq!(compare_text(3, 3, "前一天", false), ("与前一天持平".into(), Tone::Flat));
+        let (t, tone) = compare_text(4, 2, "前一天", false);
         assert_eq!(t, "↑ 比前一天多 2 个");
-        assert_eq!(c, MINT);
-        let (t, c) = compare_text(600, 1500, "前一天", true);
+        assert_eq!(tone, Tone::Up);
+        let (t, tone) = compare_text(600, 1500, "前一天", true);
         assert_eq!(t, "↓ 比前一天少 15m");
-        assert_eq!(c, RED);
+        assert_eq!(tone, Tone::Down);
         assert_eq!(axis_max(0., Unit::Count), 4.);
         assert_eq!(axis_max(3., Unit::Count), 4.);
         assert_eq!(axis_max(7., Unit::Count), 8.);

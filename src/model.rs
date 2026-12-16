@@ -170,6 +170,35 @@ pub struct Preferences {
     pub home: View,
     pub hide_counts: bool,
     pub hide_completed: bool,
+    pub skin: Skin,
+}
+
+// 使用稳定的名称保存，不依赖面板中卡片的排列顺序。旧数据保留原来的暗色外观。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Skin {
+    White,
+    Blue,
+    Turquoise,
+    Celadon,
+    Reed,
+    Apricot,
+    Peach,
+    Lilac,
+    Sandalwood,
+    Navy,
+    Graphite,
+    Spring,
+    Summer,
+    Autumn,
+    Winter,
+    Guangzhou,
+    Shanghai,
+    Hangzhou,
+    Shenzhen,
+    #[default]
+    #[serde(other)]
+    Night,
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]

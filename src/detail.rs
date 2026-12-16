@@ -103,11 +103,11 @@ impl App {
                     }
                 });
             ui.separator();
-            ui.label(RichText::new("优先级").small().color(DIM));
+            ui.label(RichText::new("优先级").small().color(dim(ui)));
             if let Some(p) = priority_flags(ui, t.priority) {
                 t.priority = p;
             }
-            ui.label(RichText::new(PRIORITY[t.priority]).small().color(DIM));
+            ui.label(RichText::new(PRIORITY[t.priority]).small().color(dim(ui)));
         });
         ui.add(
             TextEdit::singleline(&mut t.tags)
@@ -115,7 +115,7 @@ impl App {
                 .desired_width(f32::INFINITY),
         );
         if t.note || t.abandoned {
-            ui.colored_label(DIM, "笔记和已放弃的任务不触发提醒。");
+            ui.colored_label(dim(ui), "笔记和已放弃的任务不触发提醒。");
         }
         if let Some(j) = jump {
             self.select(j);
@@ -127,7 +127,9 @@ impl eframe::App for App {
         rich_notes::begin_frame(ctx);
         let now = Local::now().naive_local();
         ctx.request_repaint_after(std::time::Duration::from_secs(2));
-        if self.settings.is_none() {
+        let style = ctx.style();
+        let colors = &style.visuals;
+        if !self.modal_open() {
             if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
                 self.open_settings(ctx);
             } else if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
@@ -141,7 +143,7 @@ impl eframe::App for App {
         self.focus.tick(&mut self.data, ctx, now);
         if !self.error.is_empty() {
             TopBottomPanel::top("error").show(ctx, |ui| {
-                ui.colored_label(RED, &self.error);
+                ui.colored_label(colors.error_fg_color, &self.error);
             });
         }
         SidePanel::left("rail")
@@ -149,7 +151,7 @@ impl eframe::App for App {
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(HOVER)
+                    .fill(colors.faint_bg_color)
                     .inner_margin(Margin::symmetric(5, 14)),
             )
             .show(ctx, |ui| {
@@ -157,15 +159,15 @@ impl eframe::App for App {
                 ui.add_space(6.);
                 let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
                 if self.search.is_open() || res.hovered() {
-                    ui.painter().rect_filled(r, 7., Color32::from_gray(58));
+                    ui.painter().rect_filled(r, 7., colors.selection.bg_fill);
                 }
                 magnifier(
                     ui.painter(),
                     r.center(),
                     if self.search.is_open() {
-                        Color32::WHITE
+                        ink(ui)
                     } else {
-                        DIM
+                        dim(ui)
                     },
                 );
                 if res
@@ -185,14 +187,9 @@ impl eframe::App for App {
                     let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
                     let active = self.view == v;
                     if active || res.hovered() {
-                        ui.painter().rect_filled(r, 7., Color32::from_gray(58));
+                        ui.painter().rect_filled(r, 7., colors.selection.bg_fill);
                     }
-                    icon(
-                        ui.painter(),
-                        r.center(),
-                        &v,
-                        if active { Color32::WHITE } else { DIM },
-                    );
+                    icon(ui, r.center(), &v, if active { ink(ui) } else { dim(ui) });
                     if res
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(v.name())
@@ -204,17 +201,18 @@ impl eframe::App for App {
                 }
                 ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                     self.settings_button(ui);
-                    // 计时进行中，进度环固定在齿轮上方。
+                    self.skin_button(ui);
+                    // 计时进行中，进度环固定在皮肤按钮上方。
                     if !self.focus.idle() {
-                        let (mins, frac, accent, hint) = self.focus.chip();
+                        let (mins, frac, accent, hint) = self.focus.chip(ui);
                         let (r, res) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
                         if self.view == View::Focus || res.hovered() {
-                            ui.painter().rect_filled(r, 7., Color32::from_gray(58));
+                            ui.painter().rect_filled(r, 7., colors.selection.bg_fill);
                         }
                         let c = r.center();
                         let rad = 11.5;
                         let p = ui.painter();
-                        p.circle_stroke(c, rad, Stroke::new(2_f32, Color32::from_gray(62)));
+                        p.circle_stroke(c, rad, Stroke::new(2_f32, line_color(ui)));
                         if frac > 0.001 {
                             let n = ((frac * 60.).ceil() as usize).max(2);
                             let pts: Vec<Pos2> = (0..=n)
@@ -231,7 +229,7 @@ impl eframe::App for App {
                             Align2::CENTER_CENTER,
                             mins.to_string(),
                             FontId::proportional(10.5),
-                            INK,
+                            ink(ui),
                         );
                         if res
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -254,11 +252,12 @@ impl eframe::App for App {
                 .width_range(175.0..=245.)
                 .frame(
                     Frame::new()
-                        .fill(PAPER)
+                        .fill(colors.window_fill)
                         .inner_margin(Margin::symmetric(7, 15)),
                 )
                 .show(ctx, |ui| {
-                    ScrollArea::vertical().show(ui, |ui| self.sidebar(ui, now.date()));
+                    let list = ScrollArea::vertical().show(ui, |ui| self.sidebar(ui, now.date()));
+                    skins::sidebar_scene(ui, self.data.preferences.skin, list.inner_rect.bottom());
                 });
         }
         // 专注和统计自己占满整个宽度，不弹详情面板；日历时只有选中任务才展开。
@@ -271,7 +270,7 @@ impl eframe::App for App {
             SidePanel::right("edit")
                 .default_width(393.)
                 .width_range(355.0..=470.)
-                .frame(panel([26, 26, 26]))
+                .frame(Frame::new().fill(colors.panel_fill).inner_margin(16))
                 .show(ctx, |ui| {
                     if matches!(self.view, View::Calendar | View::Matrix)
                         && ui.button("关闭详情").clicked()
@@ -289,7 +288,7 @@ impl eframe::App for App {
                 });
         }
         CentralPanel::default()
-            .frame(panel([26, 26, 26]))
+            .frame(Frame::new().fill(colors.panel_fill).inner_margin(16))
             .show(ctx, |ui| self.center(ui, now));
         self.menu_windows(ctx);
         self.search_window(ctx);
@@ -317,6 +316,7 @@ impl eframe::App for App {
                 });
         }
         self.settings_window(ctx);
+        self.skin_window(ctx);
         #[cfg(windows)]
         let desktop_active = self.desktop_alerts(ctx, self.data != before);
         #[cfg(not(windows))]

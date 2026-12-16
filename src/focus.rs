@@ -82,16 +82,16 @@ impl Timer {
     pub(super) fn idle(&self) -> bool {
         self.started.is_none() && self.base == 0
     }
-    /// 圆环颜色：番茄蓝、正计时琥珀、休息薄荷绿。
-    fn accent(&self) -> Color32 {
+    /// 番茄跟随主题，正计时与休息仍用独立状态色。
+    fn accent(&self, ui: &Ui) -> Color32 {
         match (self.mode, self.phase) {
-            (Mode::Stopwatch, _) => Color32::from_rgb(241, 179, 63),
-            (_, Phase::Rest) => Color32::from_rgb(61, 205, 167),
-            _ => BLUE,
+            (Mode::Stopwatch, _) => ui.visuals().warn_fg_color,
+            (_, Phase::Rest) => priority_colors(ui)[0],
+            _ => accent(ui),
         }
     }
     /// 图标栏底部的小圆环：剩余分钟、进度、颜色与悬停提示。
-    pub(super) fn chip(&self) -> (u32, f32, Color32, String) {
+    pub(super) fn chip(&self, ui: &Ui) -> (u32, f32, Color32, String) {
         let phase = match (self.phase, self.mode) {
             (Phase::Rest, _) => "休息",
             (_, Mode::Pomodoro) => "番茄",
@@ -101,7 +101,7 @@ impl Timer {
         (
             secs.div_ceil(60),
             self.progress(),
-            self.accent(),
+            self.accent(ui),
             format!("{phase} {}\n点击打开番茄专注", mmss(secs)),
         )
     }
@@ -153,7 +153,8 @@ impl Timer {
     }
     fn pause(&mut self) {
         if let Some(s) = self.started.take() {
-            self.base = (u64::from(self.base) + s.elapsed().as_secs()).min(u64::from(u32::MAX)) as u32;
+            self.base =
+                (u64::from(self.base) + s.elapsed().as_secs()).min(u64::from(u32::MAX)) as u32;
         }
     }
     fn resume(&mut self, now: NaiveDateTime) {
@@ -180,9 +181,11 @@ impl Timer {
     }
     /// 落一条专注记录。不足一分钟的按误触处理，不写进列表。
     fn record(&mut self, data: &mut Data, now: NaiveDateTime, complete: bool) {
-        let secs = self
-            .elapsed()
-            .min(if self.target == 0 { u32::MAX } else { self.target });
+        let secs = self.elapsed().min(if self.target == 0 {
+            u32::MAX
+        } else {
+            self.target
+        });
         if self.phase == Phase::Focus && secs >= 60 {
             let start = self
                 .began
@@ -290,33 +293,37 @@ impl App {
             let locked = !self.focus.idle();
             ui.add_enabled_ui(!locked, |ui| {
                 Frame::new()
-                    .fill(Color32::from_gray(34))
+                    .fill(ui.visuals().faint_bg_color)
                     .corner_radius(14)
                     .inner_margin(Margin::symmetric(3, 3))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.;
-                            for (mode, label) in [
-                                (Mode::Pomodoro, "番茄计时"),
-                                (Mode::Stopwatch, "正计时"),
-                            ] {
+                            for (mode, label) in
+                                [(Mode::Pomodoro, "番茄计时"), (Mode::Stopwatch, "正计时")]
+                            {
                                 let on = self.focus.mode == mode;
-                                let (r, res) = ui.allocate_exact_size(vec2(78., 23.), Sense::click());
+                                let (r, res) =
+                                    ui.allocate_exact_size(vec2(78., 23.), Sense::click());
                                 if on {
-                                    ui.painter().rect_filled(r, 11., Color32::from_gray(58));
+                                    ui.painter().rect_filled(r, 11., active(ui));
                                 } else if res.hovered() {
-                                    ui.painter().rect_filled(r, 11., HOVER);
+                                    ui.painter().rect_filled(r, 11., hover(ui));
                                 }
                                 ui.painter().text(
                                     r.center(),
                                     Align2::CENTER_CENTER,
                                     label,
                                     FontId::proportional(12.5),
-                                    if on { INK } else { DIM },
+                                    if on { ink(ui) } else { dim(ui) },
                                 );
                                 if res
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(if locked { "计时中不能切换模式" } else { label })
+                                    .on_hover_text(if locked {
+                                        "计时中不能切换模式"
+                                    } else {
+                                        label
+                                    })
                                     .clicked()
                                 {
                                     self.focus.enter(mode, &self.data.focus);
@@ -336,7 +343,8 @@ impl App {
         let panel = 336.0_f32.min((area.width() * 0.44).max(280.));
         let right = Rect::from_min_max(pos2(area.right() - panel, area.top()), area.max);
         let left = Rect::from_min_max(area.min, pos2(right.left() - 20., area.bottom()));
-        ui.painter().rect_filled(right, 10., Color32::from_gray(30));
+        ui.painter()
+            .rect_filled(right, 10., ui.visuals().window_fill);
         let mut op = None;
         let mut col = ui.new_child(UiBuilder::new().max_rect(left));
         col.vertical_centered(|ui| {
@@ -358,11 +366,14 @@ impl App {
             let hint = match self.focus.phase {
                 Phase::Rest => "休息一下，起来走走；结束后再开一轮".to_string(),
                 _ if self.focus.round > 0 => {
-                    format!("本次已连续完成 {} 个番茄 · 只做当前这一件事", self.focus.round)
+                    format!(
+                        "本次已连续完成 {} 个番茄 · 只做当前这一件事",
+                        self.focus.round
+                    )
                 }
                 _ => "忘掉手机，只做当前这一件事".into(),
             };
-            ui.label(RichText::new(hint).size(12.).color(DIM));
+            ui.label(RichText::new(hint).size(12.).color(dim(ui)));
             ui.add_space(12.);
             if let Some(picked) = self.focus_buttons(ui) {
                 op = Some(picked);
@@ -395,7 +406,7 @@ impl App {
         ui.menu_button(
             RichText::new(text)
                 .size(13.)
-                .color(if current.is_some() { INK } else { DIM }),
+                .color(if current.is_some() { ink(ui) } else { dim(ui) }),
             |ui| {
                 ui.set_min_width(226.);
                 ui.set_max_width(300.);
@@ -415,10 +426,7 @@ impl App {
                     }
                     let mut found = false;
                     for t in self.data.tasks.iter().filter(|t| {
-                        !t.done
-                            && !t.note
-                            && !t.abandoned
-                            && t.title.to_lowercase().contains(&q)
+                        !t.done && !t.note && !t.abandoned && t.title.to_lowercase().contains(&q)
                     }) {
                         found = true;
                         if ui
@@ -442,9 +450,9 @@ impl App {
         let (r, res) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
         let c = r.center();
         let rad = d * 0.5 - 5.;
-        let accent = self.focus.accent();
+        let accent = self.focus.accent(ui);
         let p = ui.painter();
-        p.circle_stroke(c, rad, Stroke::new(2.4_f32, Color32::from_gray(50)));
+        p.circle_stroke(c, rad, Stroke::new(2.4_f32, line_color(ui)));
         let frac = self.focus.progress();
         if frac > 0.001 {
             let n = ((frac * 220.).ceil() as usize).max(2);
@@ -462,7 +470,7 @@ impl App {
             Align2::CENTER_CENTER,
             mmss(self.focus.display()),
             FontId::proportional((d * 0.17).clamp(40., 62.)),
-            INK,
+            ink(ui),
         );
         let phase = match (self.focus.phase, self.focus.mode) {
             (Phase::Rest, _) => "休息中",
@@ -474,7 +482,7 @@ impl App {
             Align2::CENTER_CENTER,
             phase,
             FontId::proportional(12.5),
-            DIM,
+            dim(ui),
         );
         res.on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(if self.focus.running() {
@@ -512,8 +520,7 @@ impl App {
         } else {
             "继续"
         };
-        let big = Button::new(RichText::new(primary).size(15.).color(Color32::WHITE))
-            .fill(Color32::from_rgb(58, 110, 220))
+        let big = theme::primary(ui, RichText::new(primary).size(15.))
             .corner_radius(17.)
             .min_size(vec2(126., 34.));
         if ui.add(big).clicked() {
@@ -526,7 +533,7 @@ impl App {
             });
         }
         if !secondary.is_empty() {
-            let b = Button::new(RichText::new(secondary).color(DIM))
+            let b = Button::new(RichText::new(secondary).color(dim(ui)))
                 .fill(Color32::TRANSPARENT)
                 .corner_radius(17.)
                 .min_size(vec2(86., 34.));
@@ -567,7 +574,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let n = self.data.sessions.len();
                 if n > 0 {
-                    ui.colored_label(DIM, format!("{n} 条"));
+                    ui.colored_label(dim(ui), format!("{n} 条"));
                 }
             });
         });
@@ -594,7 +601,7 @@ impl App {
             .show(ui, |ui| {
                 if days.is_empty() {
                     ui.add_space(28.);
-                    ui.vertical_centered(|ui| ui.colored_label(DIM, "还没有专注记录"));
+                    ui.vertical_centered(|ui| ui.colored_label(dim(ui), "还没有专注记录"));
                 }
                 for (day, mut list) in days.into_iter().rev() {
                     list.sort_by_key(|r| std::cmp::Reverse(r.start));
@@ -602,21 +609,21 @@ impl App {
                     ui.label(
                         RichText::new(day.format("%Y年%-m月%-d日").to_string())
                             .size(12.)
-                            .color(DIM),
+                            .color(dim(ui)),
                     );
                     ui.add_space(2.);
                     for r in list {
                         let (row, res) =
                             ui.allocate_exact_size(vec2(ui.available_width(), 42.), Sense::click());
                         if res.hovered() {
-                            ui.painter().rect_filled(row, 5., HOVER);
+                            ui.painter().rect_filled(row, 5., hover(ui));
                         }
                         let accent = if r.pomodoro {
-                            BLUE
+                            accent(ui)
                         } else {
-                            Color32::from_rgb(241, 179, 63)
+                            ui.visuals().warn_fg_color
                         };
-                        let color = if r.complete { accent } else { DIM };
+                        let color = if r.complete { accent } else { dim(ui) };
                         let p = ui.painter();
                         let c = pos2(row.left() + 8., row.top() + 13.);
                         p.circle_stroke(c, 5.2, Stroke::new(1.3_f32, color));
@@ -632,21 +639,21 @@ impl App {
                             Align2::LEFT_CENTER,
                             format!("{} - {}", r.start.format("%H:%M"), end.format("%H:%M")),
                             FontId::proportional(11.5),
-                            DIM,
+                            dim(ui),
                         );
                         text.text(
                             pos2(row.left() + 20., row.top() + 29.),
                             Align2::LEFT_CENTER,
                             &r.title,
                             FontId::proportional(13.),
-                            if r.task == 0 { DIM } else { INK },
+                            if r.task == 0 { dim(ui) } else { ink(ui) },
                         );
                         p.text(
                             row.right_center() - vec2(2., 0.),
                             Align2::RIGHT_CENTER,
                             clock(u64::from(r.secs)),
                             FontId::proportional(12.),
-                            DIM,
+                            dim(ui),
                         );
                         let resp = res.on_hover_cursor(if r.task == 0 {
                             CursorIcon::Default
@@ -673,7 +680,7 @@ impl App {
     }
     fn focus_settings(&mut self, ui: &mut Ui) {
         ui.set_min_width(222.);
-        ui.label(RichText::new("专注设置").small().color(DIM));
+        ui.label(RichText::new("专注设置").small().color(dim(ui)));
         let s = &mut self.data.focus;
         ui.horizontal(|ui| {
             ui.label("番茄时长");
@@ -685,7 +692,11 @@ impl App {
         });
         ui.horizontal(|ui| {
             ui.label("长休息");
-            ui.add(DragValue::new(&mut s.long_rest).range(1..=120).suffix(" 分钟"));
+            ui.add(
+                DragValue::new(&mut s.long_rest)
+                    .range(1..=120)
+                    .suffix(" 分钟"),
+            );
         });
         ui.horizontal(|ui| {
             ui.label("每");
@@ -701,14 +712,14 @@ impl App {
 }
 fn card(ui: &mut Ui, w: f32, label: &str, value: &str) {
     Frame::new()
-        .fill(Color32::from_gray(37))
+        .fill(ui.visuals().faint_bg_color)
         .corner_radius(7)
         .inner_margin(Margin::symmetric(9, 7))
         .show(ui, |ui| {
             ui.set_width((w - 18.).max(60.));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.;
-                ui.label(RichText::new(label).size(11.5).color(DIM));
+                ui.label(RichText::new(label).size(11.5).color(dim(ui)));
                 ui.add(
                     Label::new(RichText::new(value).size(19.))
                         .truncate()
@@ -757,7 +768,10 @@ mod tests {
         timer.tick(&mut data, &ctx, ts("2026-12-14 09:25"));
         assert_eq!(data.sessions.len(), 1);
         let s = &data.sessions[0];
-        assert_eq!((s.secs, s.pomodoro, s.complete, s.task), (1500, true, true, 9));
+        assert_eq!(
+            (s.secs, s.pomodoro, s.complete, s.task),
+            (1500, true, true, 9)
+        );
         assert_eq!(stamp(Some(s.start)), "2026-12-14 09:00");
         assert_eq!(timer.phase, Phase::Rest);
         assert_eq!(timer.target, 300);
@@ -898,4 +912,3 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 }
-

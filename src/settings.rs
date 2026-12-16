@@ -151,7 +151,7 @@ impl Dialog {
                         self.error.clear();
                     }
                 });
-                ui.colored_label(DIM, "可拖入 PNG / JPG，最大 12 MB，自动居中裁剪");
+                ui.colored_label(dim(ui), "可拖入 PNG / JPG，最大 12 MB，自动居中裁剪");
             });
         });
         if let Some(path) = ui.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
@@ -173,7 +173,7 @@ impl Dialog {
                 ui.painter().circle_filled(r.center(), 10., color);
                 if self.photo.is_none() && self.draft.avatar_color == i {
                     ui.painter()
-                        .circle_stroke(r.center(), 12.5, Stroke::new(1.5_f32, INK));
+                        .circle_stroke(r.center(), 12.5, Stroke::new(1.5_f32, ink(ui)));
                 }
                 if res
                     .on_hover_cursor(CursorIcon::PointingHand)
@@ -201,14 +201,17 @@ impl Dialog {
         match &self.startup {
             Ok(_) => {
                 ui.checkbox(&mut self.enable_startup, "开机自动运行 Taskly");
-                ui.colored_label(DIM, "登录当前 Windows 账户后启动，保存时生效。");
+                ui.colored_label(dim(ui), "登录当前 Windows 账户后启动，保存时生效。");
             }
             Err(e) => {
-                ui.colored_label(RED, format!("无法读取开机启动项：{e}"));
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    format!("无法读取开机启动项：{e}"),
+                );
             }
         }
         #[cfg(not(windows))]
-        ui.colored_label(DIM, "开机自动运行仅支持 Windows");
+        ui.colored_label(dim(ui), "开机自动运行仅支持 Windows");
         ui.add_space(4.);
         ui.horizontal(|ui| {
             ui.label("启动时打开");
@@ -234,24 +237,24 @@ impl Dialog {
         ui.separator();
         ui.checkbox(&mut self.draft.hide_counts, "隐藏侧边栏任务数量");
         ui.checkbox(&mut self.draft.hide_completed, "隐藏列表底部的已完成分组");
-        ui.colored_label(DIM, "仍可在「已完成」中查看全部完成记录。");
+        ui.colored_label(dim(ui), "仍可在「已完成」中查看全部完成记录。");
     }
 
     fn about(&self, ui: &mut Ui, path: &Path) {
         ui.horizontal(|ui| {
             ui.heading("Taskly");
-            ui.colored_label(BLUE, concat!("v", env!("CARGO_PKG_VERSION")));
+            ui.colored_label(accent(ui), concat!("v", env!("CARGO_PKG_VERSION")));
         });
         ui.label("任务、日历与番茄专注。个人资料和任务只保存在本机。");
         ui.add_space(6.);
-        ui.colored_label(DIM, "数据文件");
+        ui.colored_label(dim(ui), "数据文件");
         ui.add(Label::new(path.display().to_string()).wrap());
         if ui.button("复制数据文件路径").clicked() {
             ui.ctx().copy_text(path.display().to_string());
         }
         ui.separator();
         ui.colored_label(
-            DIM,
+            dim(ui),
             "Ctrl + ,   设置      Ctrl + K   搜索      Esc   取消设置",
         );
     }
@@ -304,9 +307,9 @@ impl App {
         let (r, res) = ui.allocate_exact_size(Vec2::splat(34.), Sense::click());
         let active = self.settings.is_some() || res.hovered();
         if active {
-            ui.painter().rect_filled(r, 7., Color32::from_gray(58));
+            ui.painter().rect_filled(r, 7., hover(ui));
         }
-        let stroke = Stroke::new(1.5_f32, if active { INK } else { DIM });
+        let stroke = Stroke::new(1.5_f32, if active { ink(ui) } else { dim(ui) });
         let c = r.center();
         let mut teeth = Vec::with_capacity(32);
         for tooth in 0..8 {
@@ -387,16 +390,16 @@ impl App {
                         }
                     });
                 if !dialog.error.is_empty() {
-                    ui.add(Label::new(RichText::new(&dialog.error).color(RED)).truncate())
-                        .on_hover_text(&dialog.error);
+                    ui.add(
+                        Label::new(RichText::new(&dialog.error).color(ui.visuals().error_fg_color))
+                            .truncate(),
+                    )
+                    .on_hover_text(&dialog.error);
                 }
                 ui.separator();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     apply = ui
-                        .add_sized(
-                            [80., 32.],
-                            Button::new(RichText::new("保存").color(PAPER)).fill(BLUE),
-                        )
+                        .add_sized([80., 32.], primary(ui, RichText::new("保存")))
                         .clicked();
                     cancel |= ui.add_sized([72., 32.], Button::new("取消")).clicked();
                 });
@@ -455,10 +458,12 @@ mod tests {
                 .show(ctx, |ui| {
                     app.profile_button(ui);
                     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-                        app.settings_button(ui)
+                        app.settings_button(ui);
+                        app.skin_button(ui);
                     });
                 });
             app.settings_window(ctx);
+            app.skin_window(ctx);
         })
     }
 
@@ -494,6 +499,63 @@ mod tests {
             .unwrap_or_else(|| panic!("未显示：{text}"));
         assert!((0.0..570.).contains(&pos.y));
         pos
+    }
+
+    #[test]
+    fn rail_skin_switch_scroll_and_reopen() {
+        let path = std::env::temp_dir().join(format!(
+            "taskly-skin-{}-{}.json",
+            std::process::id(),
+            Local::now().timestamp_nanos_opt().unwrap()
+        ));
+        let (db, data) = open(&path).unwrap();
+        let mut app = App::new(db, data);
+        let ctx = Context::default();
+        configure(&ctx);
+        let _ = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, pos2(22., 497.));
+        assert!(app.skins_open && app.settings.is_none());
+        for (name, skin) in [
+            ("晴蓝", Skin::Blue),
+            ("暗夜", Skin::Night),
+            ("春季", Skin::Spring),
+        ] {
+            let at = label(&mut app, &ctx, name);
+            click(&mut app, &ctx, at);
+            assert_eq!(app.data.preferences.skin, skin);
+            assert_eq!(ctx.style().visuals.panel_fill, skin.palette().0);
+            assert_eq!(ctx.style().visuals.dark_mode, skin.palette().2);
+        }
+        let at = pos2(480., 285.);
+        let _ = frame(
+            &mut app,
+            &ctx,
+            vec![
+                Event::PointerMoved(at),
+                Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0., -450.),
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        for _ in 0..12 {
+            let _ = frame(&mut app, &ctx, vec![]);
+        }
+        let city = label(&mut app, &ctx, "广州");
+        click(&mut app, &ctx, city);
+        assert_eq!(app.data.preferences.skin, Skin::Guangzhou);
+        let close = label(&mut app, &ctx, "×");
+        click(&mut app, &ctx, close);
+        assert!(!app.modal_open());
+        assert_eq!(app.view, View::Inbox);
+        save(&app.db, &app.data).unwrap();
+        drop(app);
+        let (db, data) = open(&path).unwrap();
+        assert_eq!(data.preferences.skin, Skin::Guangzhou);
+        drop(db);
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -1,10 +1,37 @@
 use super::*;
 
-pub(super) const PAPER: Color32 = Color32::from_gray(26);
-pub(super) const HOVER: Color32 = Color32::from_gray(36);
-pub(super) const ACTIVE: Color32 = Color32::from_gray(48);
-pub(super) const INK: Color32 = Color32::from_gray(224);
-pub(super) const LINE: Color32 = Color32::from_gray(40);
+pub(super) const fn rgb(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+// 自绘组件和 egui 控件共享同一份 Visuals，不依赖进程全局状态。
+pub(super) fn ink(ui: &Ui) -> Color32 {
+    ui.visuals().text_color()
+}
+pub(super) fn dim(ui: &Ui) -> Color32 {
+    ui.visuals().widgets.noninteractive.fg_stroke.color
+}
+pub(super) fn accent(ui: &Ui) -> Color32 {
+    ui.visuals().hyperlink_color
+}
+pub(super) fn hover(ui: &Ui) -> Color32 {
+    ui.visuals().widgets.hovered.weak_bg_fill
+}
+pub(super) fn active(ui: &Ui) -> Color32 {
+    ui.visuals().selection.bg_fill
+}
+pub(super) fn line_color(ui: &Ui) -> Color32 {
+    ui.visuals().widgets.noninteractive.bg_stroke.color
+}
+
+pub(super) fn primary(ui: &Ui, label: RichText) -> Button<'static> {
+    Button::new(label.color(ui.visuals().panel_fill)).fill(accent(ui))
+}
+
+#[cfg(test)]
+pub(super) fn configure(ctx: &Context) {
+    apply_skin(ctx, Skin::Night);
+}
 
 /// 任务行的可拖拽形态：普通行不能拖；收集箱 / 清单按上下顺序拖；
 /// 四象限按「拖到别的象限改判轻重缓急」拖。
@@ -15,8 +42,9 @@ pub(super) enum RowMode {
     Grab,
 }
 
-pub(super) fn configure(ctx: &Context) {
-    ctx.set_visuals(Visuals::dark());
+pub(super) fn apply_skin(ctx: &Context, skin: Skin) {
+    let (paper, accent, dark) = skin.palette();
+    ctx.set_theme(if dark { Theme::Dark } else { Theme::Light });
     ctx.style_mut(|s| {
         s.spacing.item_spacing = vec2(7., 8.);
         s.spacing.button_padding = vec2(8., 5.);
@@ -30,20 +58,54 @@ pub(super) fn configure(ctx: &Context) {
             s.text_styles.insert(style, FontId::proportional(size));
         }
         let v = &mut s.visuals;
-        v.panel_fill = PAPER;
-        v.window_fill = HOVER;
-        v.extreme_bg_color = Color32::from_gray(33);
-        v.selection.bg_fill = Color32::from_rgb(51, 74, 111);
-        v.override_text_color = Some(INK);
-        v.hyperlink_color = BLUE;
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, LINE);
-        v.widgets.inactive.weak_bg_fill = ACTIVE;
-        v.widgets.inactive.bg_stroke = Stroke::new(1_f32, Color32::from_gray(55));
-        v.widgets.hovered.weak_bg_fill = Color32::from_gray(61);
+        *v = if dark {
+            Visuals::dark()
+        } else {
+            Visuals::light()
+        };
+        let night = skin == Skin::Night;
+        let tint = |amount: f32, gray| {
+            if night {
+                Color32::from_gray(gray)
+            } else {
+                paper.lerp_to_gamma(accent, amount)
+            }
+        };
+        let ink = if dark { rgb(0xeceef4) } else { rgb(0x202633) };
+        let dim = if dark { rgb(0xbac1cf) } else { rgb(0x4d5766) };
+        v.panel_fill = paper;
+        v.window_fill = tint(0.032, 36);
+        v.faint_bg_color = tint(0.065, 35);
+        v.extreme_bg_color = tint(0.045, 33);
+        v.code_bg_color = v.faint_bg_color;
+        v.selection.bg_fill = tint(0.16, 52);
+        v.selection.stroke = Stroke::new(1_f32, accent);
+        v.text_cursor.stroke.color = accent;
+        v.override_text_color = Some(ink);
+        v.hyperlink_color = accent;
+        v.warn_fg_color = if dark { rgb(0xf6be4c) } else { rgb(0x844900) };
+        v.error_fg_color = if dark { rgb(0xff9388) } else { rgb(0xb12332) };
+        v.window_stroke = Stroke::new(1_f32, tint(0.24, 64));
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, tint(0.14, 44));
+        v.widgets.noninteractive.fg_stroke.color = dim;
+        v.widgets.noninteractive.bg_fill = v.faint_bg_color;
+        for (w, bg) in [
+            (&mut v.widgets.inactive, tint(0.09, 45)),
+            (&mut v.widgets.hovered, tint(0.115, 48)),
+            (&mut v.widgets.active, v.selection.bg_fill),
+            (&mut v.widgets.open, v.selection.bg_fill),
+        ] {
+            w.bg_fill = bg;
+            w.weak_bg_fill = bg;
+            w.bg_stroke.color = tint(0.25, 65);
+            w.fg_stroke.color = ink;
+        }
     });
+    ctx.request_repaint();
 }
 
-pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
+pub(super) fn icon(ui: &Ui, c: Pos2, view: &View, color: Color32) {
+    let p = ui.painter();
     let stroke = Stroke::new(1.35_f32, color);
     let line = |x, y, a, b| {
         p.line_segment([c + vec2(x, y), c + vec2(a, b)], stroke);
@@ -56,12 +118,7 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
             StrokeKind::Inside,
         );
     };
-    // 导航采用蓝色细节；日期控件的自定义状态色优先。
-    let accent = if [INK, DIM, Color32::WHITE].contains(&color) {
-        BLUE
-    } else {
-        color
-    };
+    let accent = accent(ui);
     let highlight = Stroke::new(stroke.width, accent);
     let at = |x, y| c + vec2(x, y);
     match view {
@@ -193,12 +250,23 @@ pub(super) fn icon(p: &Painter, c: Pos2, view: &View, color: Color32) {
 
 /// 优先级对应的旗子颜色：无 / 低 / 中 / 高，与四象限同色：
 /// 高 = 重要且紧急·红，中 = 重要不紧急·黄，低 = 不重要但紧急·蓝，无 = 不重要不紧急·绿
-pub(super) const FLAG_COLORS: [Color32; 4] = [
-    Color32::from_rgb(61, 205, 167), // 无：不重要不紧急（对应四象限第四格）
-    BLUE,                            // 低：不重要但紧急（对应四象限第三格）
-    Color32::from_rgb(246, 190, 76), // 中：重要不紧急（对应四象限第二格）
-    RED,                             // 高：重要且紧急（对应四象限第一格）
-];
+pub(super) fn priority_colors(ui: &Ui) -> [Color32; 4] {
+    let v = ui.visuals();
+    [
+        if v.dark_mode {
+            rgb(0x3dcda7)
+        } else {
+            rgb(0x006a52)
+        },
+        if v.dark_mode {
+            rgb(0x75b1ff)
+        } else {
+            rgb(0x2058a4)
+        },
+        v.warn_fg_color,
+        v.error_fg_color,
+    ]
+}
 
 /// 一排单选的彩色小旗子（无 / 低 / 中 / 高），选中的旗子带背景高亮。
 /// 返回被点击的优先级索引，未点击时返回 None。
@@ -207,13 +275,13 @@ pub(super) fn priority_flags(ui: &mut Ui, priority: usize) -> Option<usize> {
     let mut picked = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.;
-        for (i, color) in FLAG_COLORS.iter().enumerate() {
+        for (i, color) in priority_colors(ui).iter().enumerate() {
             let (r, res) = ui.allocate_exact_size(vec2(28., 22.), Sense::click());
             let p = ui.painter();
             if priority == i {
-                p.rect_filled(r, 4., ACTIVE);
+                p.rect_filled(r, 4., active(ui));
             } else if res.hovered() {
-                p.rect_filled(r, 4., HOVER);
+                p.rect_filled(r, 4., hover(ui));
             }
             let c = r.center();
             let s = Stroke::new(1.4_f32, *color);
@@ -251,7 +319,7 @@ pub(super) fn magnifier(p: &Painter, c: Pos2, color: Color32) {
 pub(super) fn empty_detail(ui: &mut Ui) {
     let r = ui.available_rect_before_wrap();
     let p = ui.painter();
-    let shade = Color32::from_gray(44);
+    let shade = line_color(ui);
     let stroke = Stroke::new(1.3_f32, shade);
     for i in 0..32 {
         let c = r.min
@@ -378,41 +446,36 @@ pub(super) fn task_row(
     let hovered = row.hovered() || check.hovered() || grip_hover || del.hovered();
     let p = ui.painter();
     if selected || hovered {
-        p.rect_filled(r, 5., if selected { ACTIVE } else { HOVER });
+        p.rect_filled(r, 5., if selected { active(ui) } else { hover(ui) });
     }
     // 可拖拽排序时，悬停显示抓手点，提示这一行可以按住拖动。
     if sortable && (row.hovered() || row.dragged() || grip_hover) {
         for dy in [-5., 0., 5.] {
-            p.circle_filled(pos2(r.left() + 9., c.y + dy), 1.2, Color32::from_gray(96));
+            p.circle_filled(pos2(r.left() + 9., c.y + dy), 1.2, dim(ui));
         }
     }
-    p.hline(r.x_range(), r.bottom(), Stroke::new(1_f32, LINE));
-    let color = [
-        Color32::from_rgb(61, 205, 167),
-        BLUE,
-        Color32::from_rgb(246, 190, 76),
-        RED,
-    ][t.priority];
+    p.hline(r.x_range(), r.bottom(), Stroke::new(1_f32, line_color(ui)));
+    let color = priority_colors(ui)[t.priority.min(3)];
     let b = Rect::from_center_size(c, vec2(13., 13.));
     if t.note || t.abandoned {
         icon(
-            p,
+            ui,
             c,
             if t.note {
                 &View::Notes
             } else {
                 &View::Abandoned
             },
-            DIM,
+            dim(ui),
         );
     } else if t.done {
-        p.rect_filled(b, 3., Color32::from_gray(67));
-        icon(p, c, &View::Done, DIM);
+        p.rect_filled(b, 3., active(ui));
+        icon(ui, c, &View::Done, dim(ui));
     } else {
         p.rect_stroke(
             b,
             3.,
-            Stroke::new(1.4_f32, if check.hovered() { INK } else { color }),
+            Stroke::new(1.4_f32, if check.hovered() { ink(ui) } else { color }),
             StrokeKind::Inside,
         );
     }
@@ -422,10 +485,14 @@ pub(super) fn task_row(
         Align2::LEFT_CENTER,
         &t.title,
         FontId::proportional(14.),
-        if t.done { DIM } else { INK },
+        if t.done { dim(ui) } else { ink(ui) },
     );
     if t.done {
-        clip.hline(title.x_range(), title.center().y, Stroke::new(1_f32, DIM));
+        clip.hline(
+            title.x_range(),
+            title.center().y,
+            Stroke::new(1_f32, dim(ui)),
+        );
     }
     let info = meta.join("    ");
     if !info.is_empty() {
@@ -435,15 +502,19 @@ pub(super) fn task_row(
             &info,
             FontId::proportional(12.),
             if !t.done && date.is_some_and(|d| d < now) {
-                RED
+                ui.visuals().error_fg_color
             } else {
-                DIM
+                dim(ui)
             },
         );
     }
     // 悬停时在行尾浮现垃圾桶图标；点击交给调用方走原有的确认删除弹窗。
     if hovered {
-        let ink = if del.hovered() { RED } else { DIM };
+        let ink = if del.hovered() {
+            ui.visuals().error_fg_color
+        } else {
+            dim(ui)
+        };
         let stroke = Stroke::new(1.3_f32, ink);
         let dc = del_rect.center();
         p.line_segment([dc + vec2(-5., -6.), dc + vec2(5., -6.)], stroke);

@@ -21,9 +21,7 @@ use chrono::{Local, NaiveDate, NaiveDateTime};
 use eframe::egui::*;
 use model::{Id, *};
 use std::collections::BTreeSet;
-const BLUE: Color32 = Color32::from_rgb(117, 177, 255);
-const DIM: Color32 = Color32::from_gray(162);
-const RED: Color32 = Color32::from_rgb(255, 129, 113);
+mod skins;
 const FMT: &str = "%Y-%m-%d %H:%M";
 fn main() -> model::Result<()> {
     let dir =
@@ -69,7 +67,7 @@ fn main() -> model::Result<()> {
                 }
             }
             ctx.set_fonts(fonts);
-            configure(ctx);
+            apply_skin(ctx, data.preferences.skin);
             Ok(Box::new(App::new(db, data)))
         }),
     )?;
@@ -105,6 +103,7 @@ struct App {
     menu: task_menu::MenuState,
     search: search::Search,
     settings: Option<settings::Dialog>,
+    skins_open: bool,
     avatar: std::cell::OnceCell<Option<TextureHandle>>,
     /// 番茄专注页的计时状态（记录本身存在 data.sessions 里）。
     focus: focus::Timer,
@@ -130,14 +129,14 @@ fn read_date(s: &str) -> Option<NaiveDateTime> {
 }
 fn input(ui: &mut Ui, s: &mut String, hint: &str) -> bool {
     Frame::new()
-        .fill(Color32::from_gray(35))
+        .fill(ui.visuals().faint_bg_color)
         .corner_radius(5)
         .inner_margin(Margin::symmetric(4, 3))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
                 let click = ui
-                    .add(Button::new(RichText::new("＋").color(DIM)).frame(false))
+                    .add(Button::new(RichText::new("＋").color(dim(ui))).frame(false))
                     .on_hover_text(hint)
                     .clicked();
                 let r = ui.add(
@@ -156,18 +155,18 @@ fn input(ui: &mut Ui, s: &mut String, hint: &str) -> bool {
         })
         .inner
 }
-fn panel(color: [u8; 3]) -> Frame {
-    Frame::new()
-        .fill(Color32::from_rgb(color[0], color[1], color[2]))
-        .inner_margin(16)
-}
 impl App {
+    fn modal_open(&self) -> bool {
+        self.settings.is_some() || self.skins_open
+    }
+
     fn new(db: Store, data: Data) -> Self {
         Self {
             db,
             view: data.preferences.home.clone(),
             data,
             settings: None,
+            skins_open: false,
             avatar: Default::default(),
             calendar: Default::default(),
             selected: 0,
@@ -204,15 +203,15 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::click());
         let painter = ui.painter();
         if selected {
-            painter.rect_filled(rect, 5., ACTIVE);
+            painter.rect_filled(rect, 5., active(ui));
         } else if resp.hovered() {
-            painter.rect_filled(rect, 5., HOVER);
+            painter.rect_filled(rect, 5., hover(ui));
         }
         icon(
-            painter,
+            ui,
             rect.left_center() + vec2(17., 0.),
             &v,
-            if selected { INK } else { DIM },
+            if selected { ink(ui) } else { dim(ui) },
         );
         let mut text_area = rect;
         text_area.max.x -= if show_count { 42. } else { 12. };
@@ -222,11 +221,15 @@ impl App {
                 rect.right_center() - vec2(if show_count { 41. } else { 12. }, 0.),
                 3.,
                 [
-                    BLUE,
-                    Color32::GOLD,
-                    Color32::LIGHT_GREEN,
-                    RED,
-                    Color32::from_rgb(202, 135, 241),
+                    accent(ui),
+                    ui.visuals().warn_fg_color,
+                    priority_colors(ui)[0],
+                    ui.visuals().error_fg_color,
+                    if ui.visuals().dark_mode {
+                        rgb(0xca87f1)
+                    } else {
+                        rgb(0x8340ac)
+                    },
                 ][i % 5],
             );
             text_area.max.x -= 7.;
@@ -236,16 +239,21 @@ impl App {
             Align2::LEFT_CENTER,
             v.name(),
             FontId::proportional(14.),
-            INK,
+            ink(ui),
         );
         if show_count {
-            let count = self.data.tasks.iter().filter(|t| t.visible(&v, today)).count();
+            let count = self
+                .data
+                .tasks
+                .iter()
+                .filter(|t| t.visible(&v, today))
+                .count();
             painter.text(
                 rect.right_center() - vec2(12., 0.),
                 Align2::RIGHT_CENTER,
                 count.to_string(),
                 FontId::proportional(14.),
-                if selected { BLUE } else { DIM },
+                if selected { accent(ui) } else { dim(ui) },
             );
         }
         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -260,7 +268,7 @@ impl App {
             self.nav(ui, v, today);
         }
         ui.separator();
-        ui.colored_label(DIM, "我的清单");
+        ui.colored_label(dim(ui), "我的清单");
         for s in self.data.lists.clone() {
             self.nav(ui, View::List(s), today);
         }
@@ -279,7 +287,7 @@ impl App {
         self.nav(ui, View::Abandoned, today);
         self.nav(ui, View::Notes, today);
         ui.separator();
-        ui.colored_label(DIM, "标签");
+        ui.colored_label(dim(ui), "标签");
         let tags: BTreeSet<String> = self
             .data
             .tasks
@@ -306,7 +314,7 @@ impl App {
         let today = now.date();
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(20., 29.), Sense::hover());
-            icon(ui.painter(), r.center(), &self.view, INK);
+            icon(ui, r.center(), &self.view, ink(ui));
             let count = self
                 .data
                 .tasks
@@ -355,7 +363,7 @@ impl App {
                         }
                     });
                 }
-                ui.colored_label(DIM, count.to_string());
+                ui.colored_label(dim(ui), count.to_string());
             });
         });
         if !matches!(self.view, View::Done | View::Abandoned | View::Notes)
@@ -371,7 +379,7 @@ impl App {
                     self.select(id);
                     self.new.clear();
                 } else {
-                    ui.colored_label(RED, "未找到链接对应的本地任务");
+                    ui.colored_label(ui.visuals().error_fg_color, "未找到链接对应的本地任务");
                 }
             } else {
                 let mut t = Task {
@@ -418,7 +426,7 @@ impl App {
         if ids.is_empty() {
             ui.add_space(54.);
             ui.vertical_centered(|ui| {
-                ui.colored_label(DIM, "这里还没有任务");
+                ui.colored_label(dim(ui), "这里还没有任务");
             });
         }
         // 收集箱和清单是「手动排序」的容器，允许拖拽调整上下位置。
@@ -461,9 +469,7 @@ impl App {
         let mut layout = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(t) = self.data.get(id) {
-                let out = ui.push_id(id, |ui| {
-                    task_row(ui, t, self.selected == id, now, mode)
-                });
+                let out = ui.push_id(id, |ui| task_row(ui, t, self.selected == id, now, mode));
                 let (toggle, open, remove, response) = out.inner;
                 layout.push((id, out.response.rect));
                 self.task_menu(response, id, now);
@@ -478,7 +484,7 @@ impl App {
                 }
             }
         }
-        if mode == RowMode::Sortable && self.settings.is_none() {
+        if mode == RowMode::Sortable && !self.modal_open() {
             self.reorder(ui, &layout);
         } else {
             self.drag = None;
@@ -487,12 +493,14 @@ impl App {
     }
     /// 直接跟踪鼠标按下起点与按钮状态，不依赖 egui 控件间的 drag sense 竞争。
     fn reorder(&mut self, ui: &mut Ui, layout: &[(Id, Rect)]) {
-        let (pressed, down, released, pointer) = ui.input(|i| (
-            i.pointer.button_pressed(PointerButton::Primary),
-            i.pointer.button_down(PointerButton::Primary),
-            i.pointer.button_released(PointerButton::Primary),
-            i.pointer.interact_pos(),
-        ));
+        let (pressed, down, released, pointer) = ui.input(|i| {
+            (
+                i.pointer.button_pressed(PointerButton::Primary),
+                i.pointer.button_down(PointerButton::Primary),
+                i.pointer.button_released(PointerButton::Primary),
+                i.pointer.interact_pos(),
+            )
+        });
         if pressed {
             if let Some(pos) = pointer {
                 self.drag = layout
@@ -535,10 +543,13 @@ impl App {
                 };
                 if let Some(y) = y {
                     let area = ui.min_rect();
+                    ui.painter().hline(
+                        area.left()..=area.right(),
+                        y,
+                        Stroke::new(2_f32, accent(ui)),
+                    );
                     ui.painter()
-                        .hline(area.left()..=area.right(), y, Stroke::new(2_f32, BLUE));
-                    ui.painter()
-                        .circle_filled(pos2(area.left() + 3., y), 3., BLUE);
+                        .circle_filled(pos2(area.left() + 3., y), 3., accent(ui));
                 }
             }
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);

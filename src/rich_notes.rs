@@ -73,8 +73,8 @@ fn layout(ui: &Ui, s: &str, width: f32) -> std::sync::Arc<Galley> {
             &s[range],
             0.,
             TextFormat {
-                color: BLUE,
-                underline: Stroke::new(1_f32, BLUE),
+                color: accent(ui),
+                underline: Stroke::new(1_f32, accent(ui)),
                 ..base.clone()
             },
         );
@@ -104,7 +104,9 @@ fn save_png(dir: &Path, img: arboard::ImageData<'_>) -> model::Result<u128> {
 }
 
 fn picture(ui: &mut Ui, dir: &Path, key: u128) -> bool {
-    let frame = ui.ctx().data(|d| d.get_temp::<u64>(eframe::egui::Id::new(FRAME)).unwrap_or(0));
+    let frame = ui
+        .ctx()
+        .data(|d| d.get_temp::<u64>(eframe::egui::Id::new(FRAME)).unwrap_or(0));
     let texture = ui
         .ctx()
         .data_mut(|d| {
@@ -124,17 +126,16 @@ fn picture(ui: &mut Ui, dir: &Path, key: u128) -> bool {
             let handle = ui
                 .ctx()
                 .load_texture(key.to_string(), pixels, TextureOptions::LINEAR);
-            ui.ctx()
-                .data_mut(|d| {
-                    d.get_temp_mut_or_default::<Images>(eframe::egui::Id::new(IMAGES))
-                        .insert(key, (handle.clone(), frame));
-                });
+            ui.ctx().data_mut(|d| {
+                d.get_temp_mut_or_default::<Images>(eframe::egui::Id::new(IMAGES))
+                    .insert(key, (handle.clone(), frame));
+            });
             Some(handle)
         });
     let Some(texture) = texture else {
         return ui
             .horizontal(|ui| {
-                ui.colored_label(RED, "图片无法加载");
+                ui.colored_label(ui.visuals().error_fg_color, "图片无法加载");
                 ui.small_button("移除").clicked()
             })
             .inner;
@@ -257,7 +258,11 @@ pub(super) fn editor(ui: &mut Ui, t: &mut Task, db: &Store) {
             }
         }
     }
-    if !error.is_empty() && ui.button(RichText::new(&error).color(RED)).clicked() {
+    if !error.is_empty()
+        && ui
+            .button(RichText::new(&error).color(ui.visuals().error_fg_color))
+            .clicked()
+    {
         error.clear();
     }
     ui.data_mut(|d| d.insert_temp(root, error));

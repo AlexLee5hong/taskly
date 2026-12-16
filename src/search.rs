@@ -245,7 +245,7 @@ fn merge(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     out
 }
 
-fn highlight(text: &str, terms: &[String], size: f32, color: Color32) -> LayoutJob {
+fn highlight(ui: &Ui, text: &str, terms: &[String], size: f32, color: Color32) -> LayoutJob {
     let lower = text.to_lowercase();
     let format = |color| TextFormat {
         font_id: FontId::proportional(size),
@@ -271,8 +271,8 @@ fn highlight(text: &str, terms: &[String], size: f32, color: Color32) -> LayoutJ
     }
     let hot = TextFormat {
         font_id: FontId::proportional(size),
-        color: Color32::from_rgb(158, 199, 255),
-        background: Color32::from_rgb(45, 63, 94),
+        color: ui.visuals().panel_fill,
+        background: accent(ui),
         ..Default::default()
     };
     let mut last = 0;
@@ -297,7 +297,7 @@ fn header(ui: &mut Ui, group: Group) {
         Align2::LEFT_CENTER,
         group.name(),
         FontId::proportional(11.),
-        Color32::from_gray(126),
+        dim(ui),
     );
 }
 
@@ -309,18 +309,15 @@ fn row(ui: &mut Ui, entry: &Entry, selected: bool, terms: &[String]) -> Response
         p.rect_filled(
             rect.expand2(vec2(4., 0.)),
             6.,
-            if selected {
-                Color32::from_gray(58)
-            } else {
-                Color32::from_gray(43)
-            },
+            if selected { active(ui) } else { hover(ui) },
         );
     }
     let mut title = highlight(
+        ui,
         &entry.title,
         terms,
         14.,
-        if entry.dim { DIM } else { Color32::from_gray(232) },
+        if entry.dim { dim(ui) } else { ink(ui) },
     );
     title.wrap.max_width = (rect.width() - 26.).max(60.);
     let galley = ui.fonts(|f| f.layout_job(title));
@@ -329,12 +326,12 @@ fn row(ui: &mut Ui, entry: &Entry, selected: bool, terms: &[String]) -> Response
     } else {
         rect.top() + 6.
     };
-    p.galley(pos2(rect.left() + 10., y), galley, INK);
+    p.galley(pos2(rect.left() + 10., y), galley, ink(ui));
     if !entry.sub.is_empty() {
-        let mut sub = highlight(&entry.sub, terms, 11.5, DIM);
+        let mut sub = highlight(ui, &entry.sub, terms, 11.5, dim(ui));
         sub.wrap.max_width = (rect.width() - 26.).max(60.);
         let galley = ui.fonts(|f| f.layout_job(sub));
-        p.galley(pos2(rect.left() + 10., rect.top() + 26.), galley, DIM);
+        p.galley(pos2(rect.left() + 10., rect.top() + 26.), galley, dim(ui));
     }
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -364,9 +361,9 @@ pub(super) fn window(ctx: &Context, state: &mut Search, entries: &[Entry]) -> Op
         .anchor(Align2::CENTER_TOP, vec2(0., 78.))
         .frame(
             Frame::new()
-                .fill(Color32::from_gray(31))
+                .fill(ctx.style().visuals.window_fill)
                 .corner_radius(12)
-                .stroke(Stroke::new(1_f32, Color32::from_gray(64)))
+                .stroke(ctx.style().visuals.window_stroke)
                 .inner_margin(Margin::same(12)),
         )
         .show(ctx, |ui| {
@@ -398,7 +395,7 @@ pub(super) fn window(ctx: &Context, state: &mut Search, entries: &[Entry]) -> Op
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.;
                 let (r, _) = ui.allocate_exact_size(vec2(18., 30.), Sense::hover());
-                magnifier(ui.painter(), r.center(), DIM);
+                magnifier(ui.painter(), r.center(), dim(ui));
                 let w = (ui.available_width() - 30.).max(120.);
                 let resp = ui.add_sized(
                     [w, 30.],
@@ -411,7 +408,7 @@ pub(super) fn window(ctx: &Context, state: &mut Search, entries: &[Entry]) -> Op
                     state.focus = false;
                 }
                 let close = ui
-                    .add(Button::new(RichText::new("×").size(16.).color(DIM)).frame(false))
+                    .add(Button::new(RichText::new("×").size(16.).color(dim(ui))).frame(false))
                     .on_hover_text("关闭搜索（Esc）");
                 if close.clicked() {
                     action = Some(Action::Close);
@@ -424,16 +421,17 @@ pub(super) fn window(ctx: &Context, state: &mut Search, entries: &[Entry]) -> Op
                     let active = state.filter == filter;
                     let (r, resp) = ui.allocate_exact_size(vec2(52., 24.), Sense::click());
                     if active {
-                        ui.painter().rect_filled(r, 5., Color32::from_gray(58));
+                        ui.painter()
+                            .rect_filled(r, 5., ui.visuals().selection.bg_fill);
                     } else if resp.hovered() {
-                        ui.painter().rect_filled(r, 5., Color32::from_gray(42));
+                        ui.painter().rect_filled(r, 5., hover(ui));
                     }
                     ui.painter().text(
                         r.center(),
                         Align2::CENTER_CENTER,
                         filter.name(),
                         FontId::proportional(12.5),
-                        if active { INK } else { DIM },
+                        if active { ink(ui) } else { dim(ui) },
                     );
                     if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         state.filter = filter;
@@ -458,7 +456,7 @@ pub(super) fn window(ctx: &Context, state: &mut Search, entries: &[Entry]) -> Op
                                 } else {
                                     "没有找到匹配的内容"
                                 })
-                                .color(DIM),
+                                .color(dim(ui)),
                             );
                         });
                         ui.add_space(30.);
@@ -486,14 +484,14 @@ pub(super) fn window(ctx: &Context, state: &mut Search, entries: &[Entry]) -> Op
                 ui.label(
                     RichText::new("↑↓ 选择    Enter 打开    Esc 关闭")
                         .small()
-                        .color(Color32::from_gray(120)),
+                        .color(dim(ui)),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if !entries.is_empty() {
                         ui.label(
                             RichText::new(format!("{} 项", entries.len()))
                                 .small()
-                                .color(Color32::from_gray(120)),
+                                .color(dim(ui)),
                         );
                     }
                 });

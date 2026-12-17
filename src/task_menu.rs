@@ -63,6 +63,114 @@ impl Data {
     }
 }
 
+fn subtask_lines(data: &Data, parent: Id, depth: usize, out: &mut String) {
+    if depth >= 5 {
+        return;
+    }
+    for child in data.tasks.iter().filter(|t| t.parent == parent) {
+        out.push_str(&"  ".repeat(depth));
+        out.push_str(if child.done { "- [x] " } else { "- [ ] " });
+        out.push_str(child.title.trim());
+        out.push('\n');
+        subtask_lines(data, child.id, depth + 1, out);
+    }
+}
+
+/// 拼出发给 WorkBuddy 的任务文本：标题在最前，随后是日期、优先级、清单、标签、
+/// 子任务树和图文描述（图片附本地路径，WorkBuddy 可直接读取）。
+fn workbuddy_prompt(data: &Data, id: Id, pictures_dir: &std::path::Path) -> String {
+    let Some(t) = data.get(id) else {
+        return String::new();
+    };
+    let fmt = |d: NaiveDateTime| {
+        d.format(if t.all_day {
+            "%Y-%m-%d"
+        } else {
+            "%Y-%m-%d %H:%M"
+        })
+        .to_string()
+    };
+    let mut out = String::from("请帮我处理以下任务：\n\n");
+    let title = t.title.trim();
+    out.push_str(if title.is_empty() {
+        "（未命名任务）"
+    } else {
+        title
+    });
+    out.push_str("\n\n任务信息：\n");
+    if let Some(s) = t.start {
+        out.push_str(&format!("- 开始时间：{}\n", fmt(s)));
+    }
+    if let Some(d) = t.due {
+        out.push_str(&format!("- 截止时间：{}\n", fmt(d)));
+    }
+    if t.priority > 0 {
+        out.push_str(&format!("- 优先级：{}\n", PRIORITY[t.priority.min(3)]));
+    }
+    if !t.list.is_empty() {
+        out.push_str(&format!("- 清单：{}\n", t.list));
+    }
+    let tags: Vec<_> = t.labels().map(|s| format!("#{s}")).collect();
+    if !tags.is_empty() {
+        out.push_str(&format!("- 标签：{}\n", tags.join(" ")));
+    }
+    out.push_str(&format!("- 来源：Taskly taskly://task/{id}\n"));
+
+    let mut subs = String::new();
+    subtask_lines(data, id, 0, &mut subs);
+    if !subs.is_empty() {
+        out.push_str("\n子任务：\n");
+        out.push_str(&subs);
+    }
+
+    let mut description = t.notes.trim().to_string();
+    for (key, tail) in &t.pictures {
+        if !description.is_empty() {
+            description.push('\n');
+        }
+        description.push_str(&format!(
+            "[图片：{}]\n",
+            pictures_dir.join(format!("{key}.png")).display()
+        ));
+        description.push_str(tail.trim());
+    }
+    let description = description.trim();
+    if !description.is_empty() {
+        out.push_str("\n描述：\n");
+        out.push_str(description);
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(windows)]
+fn open_workbuddy() -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let url: Vec<u16> = "workbuddy://home\0".encode_utf16().collect();
+    // SAFETY: 两个字符串都以 NUL 结尾，并在调用期间存活；无额外参数。
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    result as isize > 32
+}
+
+#[cfg(not(windows))]
+fn open_workbuddy() -> bool {
+    std::process::Command::new("xdg-open")
+        .arg("workbuddy://home")
+        .spawn()
+        .is_ok()
+}
+
 fn item(ui: &mut Ui, label: &str) -> bool {
     let clicked = ui.button(label).clicked();
     if clicked {
@@ -259,6 +367,9 @@ impl App {
             if item(ui, "复制链接") {
                 ui.ctx().copy_text(format!("taskly://task/{id}"));
             }
+            if item(ui, "发送到 WorkBuddy") {
+                self.send_to_workbuddy(id);
+            }
             if item(ui, "打开便签") {
                 self.menu.sticky.insert(id);
             }
@@ -285,6 +396,30 @@ impl App {
         });
         if let Some((mode, minutes)) = start {
             self.start_focus(id, mode, minutes);
+        }
+    }
+    /// 复制任务内容后打开 WorkBuddy：WorkBuddy 没有公开的「新建任务」接口，
+    /// 只能先备好剪贴板，用户到输入框按 Ctrl+V 即可发送。
+    fn send_to_workbuddy(&mut self, id: Id) {
+        let dir = self.db.path.with_file_name("pictures");
+        let prompt = workbuddy_prompt(&self.data, id, &dir);
+        if prompt.is_empty() {
+            return;
+        }
+        match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(prompt)) {
+            Ok(()) if open_workbuddy() => {
+                self.toast = Some((
+                    "任务内容已复制到剪贴板，在 WorkBuddy 中按 Ctrl+V 发送".into(),
+                    std::time::Instant::now(),
+                ));
+            }
+            Ok(()) => {
+                self.error =
+                    "已复制任务内容，但未能打开 WorkBuddy，请确认已安装 WorkBuddy".into();
+            }
+            Err(err) => {
+                self.error = format!("复制任务内容失败：{err}");
+            }
         }
     }
     fn set_day(&mut self, id: Id, day: Option<NaiveDate>) {
@@ -365,6 +500,72 @@ fn egui_id(id: Id) -> eframe::egui::Id {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workbuddy_prompt_includes_task_context_and_subtasks() {
+        let mut d = Data::default();
+        let root = d.add(Task {
+            title: "准备 Q4 复盘".into(),
+            notes: "包含收入与利润".into(),
+            tags: "#工作，汇报".into(),
+            priority: 2,
+            list: "工作".into(),
+            start: Some(read_date("2026-12-17 09:00").unwrap()),
+            due: Some(read_date("2026-12-17 18:00").unwrap()),
+            pictures: vec![(42, "图表见截图".into())],
+            ..Default::default()
+        });
+        let a = d.add(Task {
+            parent: root,
+            title: "整理数据".into(),
+            ..Default::default()
+        });
+        d.add(Task {
+            parent: a,
+            title: "导出表格".into(),
+            done: true,
+            ..Default::default()
+        });
+        d.add(Task {
+            parent: root,
+            title: "做 PPT".into(),
+            ..Default::default()
+        });
+        let text = workbuddy_prompt(&d, root, std::path::Path::new(r"C:\Taskly\pictures"));
+        assert!(text.starts_with("请帮我处理以下任务：\n\n准备 Q4 复盘\n"));
+        assert!(text.contains("- 开始时间：2026-12-17 09:00\n"));
+        assert!(text.contains("- 截止时间：2026-12-17 18:00\n"));
+        assert!(text.contains("- 优先级：中\n"));
+        assert!(text.contains("- 清单：工作\n"));
+        assert!(text.contains("- 标签：#工作 #汇报\n"));
+        assert!(text.contains(&format!("- 来源：Taskly taskly://task/{root}\n")));
+        assert!(text.contains("子任务：\n- [ ] 整理数据\n  - [x] 导出表格\n- [ ] 做 PPT\n"));
+        assert!(text.contains("描述：\n包含收入与利润\n[图片：C:\\Taskly\\pictures\\42.png]\n图表见截图\n"));
+    }
+
+    #[test]
+    fn workbuddy_prompt_omits_missing_fields() {
+        let mut d = Data::default();
+        let id = d.add(Task {
+            title: "整理资料".into(),
+            all_day: true,
+            due: Some(read_date("2026-12-20 23:59").unwrap()),
+            ..Default::default()
+        });
+        let text = workbuddy_prompt(&d, id, std::path::Path::new("pictures"));
+        assert!(text.contains("- 截止时间：2026-12-20\n"));
+        assert!(!text.contains("开始时间"));
+        assert!(!text.contains("优先级"));
+        assert!(!text.contains("清单"));
+        assert!(!text.contains("标签"));
+        assert!(!text.contains("子任务"));
+        assert!(!text.contains("描述"));
+        assert_eq!(
+            workbuddy_prompt(&d, 999, std::path::Path::new("pictures")),
+            ""
+        );
+    }
+
     #[test]
     fn attach_copy_remove_unordered_tree() {
         let mut d = Data::default();

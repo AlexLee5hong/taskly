@@ -357,6 +357,7 @@ pub(super) fn task_row(
     selected: bool,
     now: NaiveDateTime,
     mode: RowMode,
+    show_dates: bool,
 ) -> (bool, bool, bool, Response) {
     let sortable = mode == RowMode::Sortable;
     let grab = mode != RowMode::Plain;
@@ -368,7 +369,7 @@ pub(super) fn task_row(
     if t.focus_minutes > 0 {
         meta.push(format!("预计 {} 分钟", t.focus_minutes));
     }
-    if date.is_some() {
+    if show_dates && date.is_some() {
         meta.push(schedule::summary(t));
         if t.alert.is_some() {
             meta.push(schedule::alarm(t.alert));
@@ -501,7 +502,7 @@ pub(super) fn task_row(
             Align2::LEFT_CENTER,
             &info,
             FontId::proportional(12.),
-            if !t.done && date.is_some_and(|d| d < now) {
+            if show_dates && !t.done && date.is_some_and(|d| d < now) {
                 ui.visuals().error_fg_color
             } else {
                 dim(ui)

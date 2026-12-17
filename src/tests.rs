@@ -396,6 +396,120 @@ fn drag_from_checkbox_area_reorders_rows() {
     let _ = std::fs::remove_file(path);
 }
 
+/// 每个列表页签（今天 / 最近七天 / 收集箱 / 清单 / 标签 / 已完成等）的标题旁
+/// 都应渲染出「导出」按钮。
+#[test]
+fn every_list_view_header_has_export_button() {
+    let path = std::env::temp_dir().join(format!("taskly-export-ui-{}.json", std::process::id()));
+    let (db, mut data) = open(&path).unwrap();
+    data.add(Task {
+        title: "任务".into(),
+        ..Default::default()
+    });
+    let mut app = App::new(db, data);
+    let ctx = Context::default();
+    configure(&ctx);
+    let now = Local::now().naive_local();
+    for view in [
+        View::Today,
+        View::Week,
+        View::Inbox,
+        View::All,
+        View::Done,
+        View::Abandoned,
+        View::Notes,
+        View::List("工作".into()),
+        View::Tag("研发".into()),
+    ] {
+        app.view = view.clone();
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| app.center(ui, now));
+            },
+        );
+        let found = out.shapes.iter().any(|s| match &s.shape {
+            Shape::Text(t) => t.galley.text() == "导出",
+            _ => false,
+        });
+        assert!(found, "页签「{}」标题栏缺少导出按钮", view.name());
+    }
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}
+
+/// 「日期」勾选框：默认不勾选、不显示日期；勾选后列表页签与四象限的任务行才显示日期。
+#[test]
+fn date_checkbox_hides_dates_by_default() {
+    let path = std::env::temp_dir().join(format!("taskly-datescb-{}.json", std::process::id()));
+    let (db, mut data) = open(&path).unwrap();
+    data.add(Task {
+        title: "带日期任务".into(),
+        due: Some(at("2026-12-19 09:00")),
+        alert: Some(60),
+        ..Default::default()
+    });
+    let mut app = App::new(db, data);
+    assert!(!app.show_dates, "日期勾选框默认应不勾选");
+    let ctx = Context::default();
+    configure(&ctx);
+    let now = at("2026-12-17 10:00");
+    let render = |app: &mut App, ctx: &Context| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 720.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| app.center(ui, now));
+            },
+        )
+    };
+    let has_text = |out: &eframe::egui::FullOutput, want: &str, exact: bool| {
+        out.shapes.iter().any(|s| match &s.shape {
+            Shape::Text(t) => {
+                if exact {
+                    t.galley.text() == want
+                } else {
+                    t.galley.text().contains(want)
+                }
+            }
+            _ => false,
+        })
+    };
+    for view in [View::Week, View::Inbox, View::Matrix] {
+        app.view = view.clone();
+        let out = render(&mut app, &ctx);
+        assert!(
+            has_text(&out, "日期", true),
+            "页签「{}」右上角缺少「日期」勾选框",
+            view.name()
+        );
+        assert!(
+            !has_text(&out, "2026/12/19 09:00", false),
+            "默认未勾选时不应显示日期（{}）",
+            view.name()
+        );
+    }
+    app.show_dates = true;
+    for view in [View::Week, View::Inbox, View::Matrix] {
+        app.view = view.clone();
+        let out = render(&mut app, &ctx);
+        assert!(
+            has_text(&out, "2026/12/19 09:00", false),
+            "勾选后应显示日期（{}）",
+            view.name()
+        );
+    }
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}
+
 #[test]
 fn storage() {
     let path = std::env::temp_dir().join(format!(

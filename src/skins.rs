@@ -98,27 +98,37 @@ impl App {
         let c = r.center();
         let at = |x, y| c + vec2(x, y);
         let stroke = Stroke::new(1.5_f32, if hot { ink(ui) } else { dim(ui) });
-        p.rect_stroke(
-            Rect::from_min_max(at(-8., -8.), at(6., -1.)),
-            2.,
-            stroke,
-            StrokeKind::Middle,
-        );
-        p.add(Shape::line(
+        // T 恤轮廓：短袖、衣身和凹入的圆领，领口保留主题强调色。
+        p.add(Shape::closed_line(
             vec![
-                at(6., -5.),
-                at(9., -5.),
-                at(9., 1.),
-                at(-1., 3.),
-                at(-1., 5.),
+                at(-3., -8.),
+                at(-6., -8.),
+                at(-11., -3.),
+                at(-7., 0.),
+                at(-6., -2.),
+                at(-6., 9.),
+                at(6., 9.),
+                at(6., -2.),
+                at(7., 0.),
+                at(11., -3.),
+                at(6., -8.),
+                at(3., -8.),
+                at(2., -5.5),
+                at(0., -5.),
+                at(-2., -5.5),
             ],
             stroke,
         ));
-        p.line_segment([at(-1., 4.), at(-1., 9.)], Stroke::new(3_f32, accent(ui)));
-        p.line_segment(
-            [at(-5., -4.5), at(3., -4.5)],
-            Stroke::new(1.6_f32, accent(ui)),
-        );
+        p.add(Shape::line(
+            vec![
+                at(-3., -8.),
+                at(-2., -5.5),
+                at(0., -5.),
+                at(2., -5.5),
+                at(3., -8.),
+            ],
+            Stroke::new(1.5_f32, accent(ui)),
+        ));
         if res
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text("皮肤")

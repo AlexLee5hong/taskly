@@ -500,6 +500,8 @@ impl App {
                  按住任务行拖到别的象限，会按目标象限调整优先级与日期。",
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.checkbox(&mut self.show_dates, "日期")
+                    .on_hover_text("勾选后在任务行显示截止日期");
                 ui.checkbox(&mut self.matrix_show_add, "显示新增")
                     .on_hover_text("勾选后在各象限顶部显示快捷新增输入框");
             });

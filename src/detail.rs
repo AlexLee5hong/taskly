@@ -316,6 +316,27 @@ impl eframe::App for App {
         }
         self.settings_window(ctx);
         self.skin_window(ctx);
+        if let Some((msg, at)) = &self.toast {
+            if at.elapsed() > std::time::Duration::from_secs(6) {
+                self.toast = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                Area::new(eframe::egui::Id::new("taskly-toast"))
+                    .anchor(Align2::CENTER_BOTTOM, vec2(0., -28.))
+                    .order(Order::Foreground)
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        Frame::new()
+                            .fill(colors.window_fill)
+                            .stroke(colors.window_stroke)
+                            .corner_radius(7.)
+                            .inner_margin(Margin::symmetric(14, 9))
+                            .show(ui, |ui| {
+                                ui.colored_label(ink(ui), msg.as_str());
+                            });
+                    });
+            }
+        }
         #[cfg(windows)]
         let desktop_active = self.desktop_alerts(ctx, self.data != before);
         #[cfg(not(windows))]

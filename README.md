@@ -18,13 +18,14 @@ A local-first desktop task manager built with Rust and eframe/egui — inbox, li
 - **四象限**：按「重要 × 紧急」自动归类，支持置顶与隐藏已完成；右上角勾选「显示新增」后，每个象限顶部会显示快捷输入框，可**直接输入标题、回车新建任务**，自动带上该象限的重要程度与到期日（重要且紧急 → 高、重要不紧急 → 中、不重要但紧急 → 低、不重要不紧急 → 无；紧急 → 今天到期，不紧急 → 七天后到期），默认不勾选；把任务**拖到另一个象限**即按目标象限改判重要程度与日期，改日期时整体平移、保留原有跨度。
 - **番茄专注**：左侧图标栏或任务右键进入的整页专注：番茄倒计时 / 正计时两种模式、圆环进度、休息与长休息节奏（默认 25 / 5 / 15 分钟，每 4 个番茄一次长休息，可自定义）；右侧概览汇总今日与累计番茄数、专注时长，专注记录按日期分组，点击回到任务、右键删除，不足 1 分钟的误触不落记录；设置随数据一起保存。计时不依赖当前页面，回到列表继续干活时图标栏底部会留一圈进度，点它即可回到专注页。
 - **统计**：最左侧图标栏的「统计」入口打开整页统计，分「总览 / 任务 / 专注」三页：总览含任务 / 已完成 / 清单 / 专注天数速览条与今日完成、专注时长、番茄数、累计数据和近 7 天完成、专注时长、番茄数趋势；任务页含今日 / 本周完成与上周环比、累计完成率、待办数、近 7 天完成趋势、已完成按清单分类的圆环图以及待办优先级分布；专注页含今日 / 累计番茄与专注时长的日环比、专注详情（按清单）圆环图、最近专注记录（点击可跳回任务）、近 7 天专注趋势、0–23 点最佳专注时间柱状图与过去 30 周专注热力图。完成任务时会记录完成时间（`done_at`）用于趋势统计，旧数据无完成时间的已完成任务仍计入累计；全部配色跟随当前皮肤。
+- **导出 Excel**：今天、最近七天、收集箱、全部待办、已完成、已放弃、笔记以及自定义清单 / 标签等每个列表页签的标题旁都有「导出」按钮，可把当前页签展示的任务（含已完成折叠区）导出为 `.xlsx`，包含标题、状态、清单、优先级、开始 / 截止时间、提醒、重复、标签、子任务、描述与完成时间。
 - **任务编辑**：标题、图文描述（支持粘贴截图 `Ctrl+V`、链接可点击）、便签、多级子任务（最多 5 层）、4 级优先级彩色旗子、标签、所属清单。
 - **手动排序**：收集箱与自定义清单里的任务可按住拖动调整上下位置（子任务跟着父任务一起走），顺序随即写入数据文件；置顶任务仍固定在最前。
 - **时间与提醒**：开始 / 截止时间、全天任务、提前 0～1440 分钟提醒、持续提醒、稍后提醒（Snooze）。
 - **重复规则 12 档**：不重复、每天、工作日、每周、每月、每年、工作日（含调休）、休息日（含节假日）、农历每月、农历每年、艾宾浩斯记忆法、自定义间隔；结束条件支持「永不 / 按日期 / 按次数」。完成任务后自动生成下一期并重置提醒状态。
 - **Windows 原生提醒**：独立线程 + 屏幕右下角置顶窗口，不依赖主窗口是否重绘，可「查看 / 延后 / 确认」。
 - **全局搜索**（`Ctrl+K` / `Ctrl+F`）：按「全部 / 待办 / 完成 / 归档」过滤，结果按任务 / 笔记 / 清单 / 标签分组，支持 `↑` `↓` 选择、`Enter` 打开、`Esc` 关闭，命中词高亮。
-- **右键菜单**：日期、优先级、添加 / 关联子任务、移动到清单、标签、开始专注（跳转番茄专注页）、复制任务链接（`taskly://task/ID`）、置顶、转为便签 / 笔记、放弃、删除。
+- **右键菜单**：日期、优先级、添加 / 关联子任务、移动到清单、标签、开始专注（跳转番茄专注页）、复制任务链接（`taskly://task/ID`）、发送到 WorkBuddy（把任务标题、日期、优先级、清单、标签、子任务和图文描述整理成提示词复制到剪贴板，并打开 WorkBuddy，按 `Ctrl+V` 即可发送）、置顶、转为便签 / 笔记、放弃、删除。
 - **本地优先**：单文件 JSON 存储 + 文件锁保证单实例，写入走「临时文件 + 原子重命名」，强杀进程也不丢数据。
 - **低占用**：release 配置 `opt-level="z"` + LTO + `strip`，可执行文件约 4.7 MB；字体用 mmap 零拷贝共享，截图纹理按帧回收，空闲内存约 96 MB（其中约 80 MB 是 OpenGL 驱动本身）。
 
@@ -84,6 +85,7 @@ cargo run --release
 | `src/focus.rs` | 番茄专注页：番茄 / 正计时、休息节奏、概览统计与专注记录 |
 | `src/stats.rs` | 统计页：总览 / 任务 / 专注三分页、趋势图、圆环分布、最佳专注时间与 30 周热力图 |
 | `src/task_menu.rs` | 任务右键菜单 |
+| `src/export.rs` | 列表页签任务导出为 Excel（.xlsx，标准库手写最小 zip + SpreadsheetML，无额外依赖） |
 | `src/search.rs` | 全局搜索：匹配排序、过滤、分组、键盘导航 |
 | `src/rich_notes.rs` | 图文描述与便签编辑器（链接识别、PNG 图片块、纹理缓存） |
 | `src/desktop_alert.rs` | Windows 原生提醒窗口（独立线程 + Win32 消息循环） |
@@ -97,7 +99,7 @@ cargo run --release
 cargo test
 ```
 
-当前 53 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、四象限拖拽改判与象限内新建任务、收集箱拖拽排序、搜索排序与渲染、右键菜单、番茄完成与长休息节奏、专注统计与时长格式、专注页渲染与开始按钮、统计页聚合与分页切换渲染、完成时间记录等。
+当前 57 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、四象限拖拽改判与象限内新建任务、收集箱拖拽排序、搜索排序与渲染、右键菜单与发送到 WorkBuddy 的提示词整理、番茄完成与长休息节奏、专注统计与时长格式、专注页渲染与开始按钮、统计页聚合与分页切换渲染、完成时间记录等。
 
 ### 开发说明
 
@@ -122,13 +124,14 @@ cargo test
 - **Eisenhower matrix**: automatic importance × urgency quadrants, pinned tasks and optional hiding of completed items. Tick "显示新增" (Show add) at the top right to reveal an inline input in each quadrant — type a title and press Enter to create the task with that quadrant's importance and due date (important & urgent → high, important & non-urgent → medium, unimportant & urgent → low, unimportant & non-urgent → none; urgent → due today, non-urgent → due in seven days). Hidden by default. Drag a task to another quadrant to reassign its importance and due date accordingly.
 - **Pomodoro focus**: a full-width focus page reached from the icon rail or a task's context menu, with a pomodoro countdown and a stopwatch, a progress ring, and a rest / long-rest rhythm (25 / 5 / 15 minutes by default, a long rest every 4 pomodoros, all configurable). The side panel summarises today's and all-time pomodoro counts and focus time, lists sessions grouped by day — click one to jump back to its task, right-click to delete — and ignores accidental starts under one minute. Settings are saved with your data. The timer keeps running outside the page; a small progress ring at the bottom of the icon rail brings you back.
 - **Statistics**: the Statistics entry on the left icon rail opens a full page with Overview / Tasks / Focus tabs. Overview shows a quick strip of tasks, completed, lists and focus days, today's and all-time completions, focus time and pomodoros, plus 7-day completion, focus-time and pomodoro trends. Tasks shows today's / this week's completions with week-over-week comparison, overall completion rate, open count, a 7-day completion trend, completed tasks by list as a donut, and open tasks by priority. Focus shows today's / all-time pomodoros and focus time with day-over-day comparison, focus time by list, recent sessions (click to jump back to the task), a 7-day focus trend, a 24-hour best-focus-time bar chart and a 30-week focus heatmap. Completing a task records its completion time (`done_at`) for trends; older completed tasks without a timestamp still count toward totals, and every colour follows the active skin.
+- **Export to Excel**: every list tab (Today, Next 7 Days, Inbox, All, Done, Abandoned, Notes, custom lists and tags) has an Export button next to its title that saves the currently displayed tasks (including the completed section) as a `.xlsx` workbook with title, status, list, priority, start / due times, reminder, repeat rule, tags, subtasks, description and completion time.
 - **Rich tasks**: title, rich description (paste screenshots with `Ctrl+V`, clickable links), sticky notes, up to 5 levels of subtasks, 4 priority levels shown as colored flags, tags and list membership.
 - **Manual ordering**: tasks in the inbox and custom lists can be dragged up and down (subtasks travel with their parent) and the order is saved with the data; pinned tasks stay on top.
 - **Dates and reminders**: start / due times, all-day tasks, reminders 0–1440 minutes ahead, persistent alerts and snooze.
 - **12 repeat rules**: none, daily, weekdays, weekly, monthly, yearly, workdays with Chinese holiday adjustments, rest days with public holidays, lunar monthly, lunar yearly, Ebbinghaus review schedule, and custom intervals. Each rule can end never / on a date / after N occurrences. Completing a task schedules the next occurrence and resets its alert state.
 - **Native Windows reminders**: a dedicated thread and a top-most window in the bottom-right corner, independent of main-window repaints, with View / Snooze / Dismiss actions.
 - **Global search** (`Ctrl+K` / `Ctrl+F`): filters for all / todo / done / archived, grouped results for tasks, notes, lists and tags, keyboard navigation (`↑` `↓`, `Enter`, `Esc`) and match highlighting.
-- **Context menu**: dates, priority, subtasks, move to list, tags, start focusing (opens the pomodoro page), copy task link (`taskly://task/ID`), pin, convert to note, abandon, delete.
+- **Context menu**: dates, priority, subtasks, move to list, tags, start focusing (opens the pomodoro page), copy task link (`taskly://task/ID`), send to WorkBuddy (formats the title, dates, priority, list, tags, subtasks and rich description as a prompt, copies it to the clipboard and opens WorkBuddy — press `Ctrl+V` to send), pin, convert to note, abandon, delete.
 - **Local-first storage**: a single JSON file guarded by a file lock (single instance), written via temp file + atomic rename, so even a hard kill won't corrupt data.
 - **Small footprint**: release build with `opt-level="z"`, LTO and `strip` produces a ~4.7 MB executable; fonts are memory-mapped with zero copy, screenshot textures are recycled per frame, and idle memory is ~96 MB (about 80 MB of which is the OpenGL driver itself).
 
@@ -188,6 +191,7 @@ Build output: `target/release/taskly.exe`.
 | `src/focus.rs` | Pomodoro page: countdown / stopwatch, rest rhythm, overview stats and session log |
 | `src/stats.rs` | Statistics page: Overview / Tasks / Focus tabs, trend charts, donut breakdowns, best focus hour and 30-week heatmap |
 | `src/task_menu.rs` | Task context menu |
+| `src/export.rs` | Excel (.xlsx) export for list tabs: minimal std-only zip + SpreadsheetML, no extra dependencies |
 | `src/search.rs` | Global search: ranking, filters, grouping, keyboard navigation |
 | `src/rich_notes.rs` | Rich description and note editor (links, PNG image blocks, texture cache) |
 | `src/desktop_alert.rs` | Native Windows reminder window (dedicated thread + Win32 message loop) |
@@ -201,7 +205,7 @@ Main dependencies: `eframe` / `egui` 0.31 (glow backend), `chrono`, `serde` / `s
 cargo test
 ```
 
-All 53 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, quadrant drag reassignment and task creation inside a quadrant, inbox drag reordering, search ranking and rendering, the context menu, pomodoro completion and the long-rest rhythm, focus stats and duration formatting, focus-page rendering with the start button, statistics aggregation and tab switching / rendering, and completion-time recording.
+All 57 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, quadrant drag reassignment and task creation inside a quadrant, inbox drag reordering, search ranking and rendering, the context menu and WorkBuddy prompt formatting, pomodoro completion and the long-rest rhythm, focus stats and duration formatting, focus-page rendering with the start button, statistics aggregation and tab switching / rendering, and completion-time recording.
 
 ### Development notes
 

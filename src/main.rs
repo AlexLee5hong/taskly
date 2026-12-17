@@ -3,6 +3,7 @@ mod boards;
 #[cfg(windows)]
 mod desktop_alert;
 mod detail;
+mod export;
 mod focus;
 mod rich_notes;
 mod schedule;
@@ -115,8 +116,12 @@ struct App {
     matrix_drafts: [String; 4],
     /// 四象限是否显示各象限顶部的快捷新增输入框，默认关闭。
     matrix_show_add: bool,
+    /// 列表页签 / 四象限是否在任务行显示日期（截止 / 开始时间），默认关闭。
+    show_dates: bool,
     /// 统计页当前分页：总览 / 任务 / 专注。
     stats_tab: stats::Tab,
+    /// 底部短暂提示：文案与出现时刻。
+    toast: Option<(String, std::time::Instant)>,
 }
 fn stamp(d: Option<NaiveDateTime>) -> String {
     d.map(|x| x.format(FMT).to_string()).unwrap_or_default()
@@ -189,7 +194,9 @@ impl App {
             matrix_drag: None,
             matrix_drafts: Default::default(),
             matrix_show_add: false,
+            show_dates: false,
             stats_tab: Default::default(),
+            toast: None,
         }
     }
     fn select(&mut self, id: Id) {
@@ -321,13 +328,33 @@ impl App {
                 .iter()
                 .filter(|t| t.visible(&self.view, today))
                 .count();
+            let title_w = ui
+                .painter()
+                .layout_no_wrap(
+                    self.view.name().to_string(),
+                    FontId::proportional(19.),
+                    ink(ui),
+                )
+                .size()
+                .x;
+            let max_title = (ui.available_width() - 84. - 62.).max(40.);
             ui.add_sized(
-                [(ui.available_width() - 84.).max(40.), 29.],
+                [(title_w + 2.).min(max_title), 29.],
                 Label::new(RichText::new(self.view.name()).heading().strong())
                     .truncate()
                     .halign(Align::Min),
             );
+            // 每个页签左上角（标题旁）都提供导出：把当前页签的任务列表导出为 Excel。
+            if ui
+                .add(Button::new(RichText::new("导出").size(13.)))
+                .on_hover_text("导出当前页签任务为 Excel（.xlsx）")
+                .clicked()
+            {
+                self.export_current(now);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.checkbox(&mut self.show_dates, "日期")
+                    .on_hover_text("勾选后在任务行显示截止日期");
                 if let View::List(old) = self.view.clone() {
                     ui.menu_button("···", |ui| {
                         ui.set_min_width(205.);
@@ -469,7 +496,9 @@ impl App {
         let mut layout = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(t) = self.data.get(id) {
-                let out = ui.push_id(id, |ui| task_row(ui, t, self.selected == id, now, mode));
+                let out = ui.push_id(id, |ui| {
+                    task_row(ui, t, self.selected == id, now, mode, self.show_dates)
+                });
                 let (toggle, open, remove, response) = out.inner;
                 layout.push((id, out.response.rect));
                 self.task_menu(response, id, now);

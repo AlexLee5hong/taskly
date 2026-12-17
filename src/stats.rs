@@ -191,7 +191,9 @@ fn card<R>(ui: &mut Ui, w: f32, h: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
         .show(ui, |ui| {
             ui.set_width((w - 32.).max(20.));
             ui.set_height((h - 32.).max(20.));
-            add(ui)
+            // 卡片常放在 ui.horizontal 里，Frame 会继承父级的横向布局；
+            // 显式切回纵向，否则卡内的标题、图表等会横向并排把卡片撑出屏幕。
+            ui.vertical(|ui| add(ui)).inner
         })
         .inner
 }
@@ -1420,6 +1422,19 @@ mod tests {
                 _ => None,
             })
         };
+        // 统计页所有文字都必须落在 1000px 视口内，防止卡片内容横向排开把页面撑出屏幕。
+        let assert_inside = |out: &FullOutput, page: &str| {
+            for s in &out.shapes {
+                if let Shape::Text(t) = &s.shape {
+                    let visual = t.visual_bounding_rect();
+                    assert!(
+                        visual.min.x >= 0. && visual.max.x <= 1000.,
+                        "{page} 文字超出屏幕：{:?} 范围 {visual:?}",
+                        t.galley.text()
+                    );
+                }
+            }
+        };
         let out = frame(vec![]);
         let title = at(&out, "统计").expect("统计页标题");
         assert!(title.y < 60., "标题在顶部: {title:?}");
@@ -1430,6 +1445,7 @@ mod tests {
             out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text().contains("累计专注"))),
             "顶部概览条应有累计专注"
         );
+        assert_inside(&out, "总览");
 
         // 点击「任务」分页
         let press_at = |pos: Pos2, pressed: bool| Event::PointerButton {
@@ -1445,6 +1461,7 @@ mod tests {
         for text in ["今日完成", "已完成分类统计", "待办优先级分布"] {
             assert!(at(&out, text).is_some(), "任务页应显示：{text}");
         }
+        assert_inside(&out, "任务");
 
         // 再点击「专注」分页
         let tab = at(&out, "专注").expect("专注分页按钮");
@@ -1454,6 +1471,7 @@ mod tests {
         for text in ["今日番茄", "专注详情", "专注记录", "专注趋势", "最佳专注时间", "专注热力图"] {
             assert!(at(&out, text).is_some(), "专注页应显示：{text}");
         }
+        assert_inside(&out, "专注");
         assert_eq!(app.stats_tab, Tab::Focus);
         drop(app);
         let _ = std::fs::remove_file(path.with_extension("lock"));

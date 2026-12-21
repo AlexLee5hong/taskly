@@ -23,6 +23,7 @@ use eframe::egui::*;
 use model::{Id, *};
 use std::collections::BTreeSet;
 mod skins;
+#[cfg(test)]
 const FMT: &str = "%Y-%m-%d %H:%M";
 fn main() -> model::Result<()> {
     let dir =
@@ -123,6 +124,7 @@ struct App {
     /// 底部短暂提示：文案与出现时刻。
     toast: Option<(String, std::time::Instant)>,
 }
+#[cfg(test)]
 fn stamp(d: Option<NaiveDateTime>) -> String {
     d.map(|x| x.format(FMT).to_string()).unwrap_or_default()
 }

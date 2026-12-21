@@ -917,13 +917,7 @@ impl App {
                         CursorIcon::Grabbing
                     } else {
                         CursorIcon::PointingHand
-                    })
-                    .on_hover_text(format!(
-                        "{}\n{}  {}\n按住拖到别的日期可改期",
-                        t.title,
-                        stamp(t.start),
-                        stamp(t.due)
-                    ));
+                    });
                 let color = if t.done {
                     dim(ui)
                 } else {

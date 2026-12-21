@@ -360,7 +360,6 @@ pub(super) fn task_row(
     show_dates: bool,
 ) -> (bool, bool, bool, Response) {
     let sortable = mode == RowMode::Sortable;
-    let grab = mode != RowMode::Plain;
     let date = t.due.or(t.start);
     let mut meta = Vec::new();
     if t.pinned {
@@ -392,7 +391,6 @@ pub(super) fn task_row(
             Sense::click_and_drag(),
         )
         .on_hover_cursor(CursorIcon::Grab)
-        .on_hover_text("按住拖动调整顺序")
     });
     let grip_hover = grip.as_ref().is_some_and(|g| g.hovered() || g.dragged());
     let check = ui
@@ -408,11 +406,7 @@ pub(super) fn task_row(
                 Sense::click()
             },
         )
-        .on_hover_cursor(if grab {
-            CursorIcon::Grab
-        } else {
-            CursorIcon::PointingHand
-        });
+        .on_hover_cursor(CursorIcon::PointingHand);
     // 右侧删除按钮：交互区恒定占位（图标只在整行被悬停时才画），
     // 避免鼠标移到按钮上时因布局变化导致图标反复闪烁。
     let del_size = 24.;
@@ -424,6 +418,7 @@ pub(super) fn task_row(
         pos2(x + 15., r.top()),
         pos2(del_rect.left() - 2., r.bottom()),
     );
+    // 文字描述区域保持默认箭头光标；拖拽时由 reorder / matrix_drop 统一切成 Grabbing。
     let row = ui
         .interact(
             body,
@@ -434,16 +429,11 @@ pub(super) fn task_row(
                 Sense::click()
             },
         )
-        .on_hover_cursor(if grab {
-            CursorIcon::Grab
-        } else {
-            CursorIcon::PointingHand
-        });
+        .on_hover_cursor(CursorIcon::Default);
     // 行尾删除热区：与行本身共用悬停状态，只有指针落在这一行上时才可见可点。
     let del = ui
         .interact(del_rect, ui.id().with("del"), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("删除任务");
+        .on_hover_cursor(CursorIcon::PointingHand);
     let hovered = row.hovered() || check.hovered() || grip_hover || del.hovered();
     let p = ui.painter();
     if selected || hovered {
@@ -542,19 +532,7 @@ pub(super) fn task_row(
         response = response.union(grip);
     }
     let clicked = row.clicked() || ((t.note || t.abandoned) && check.clicked());
-    let mut hint = format!("{}\n{}", t.title, info);
-    if sortable {
-        hint.push_str("\n按住拖动可调整顺序");
-    } else if grab {
-        hint.push_str("\n按住拖到别的象限可改判轻重缓急");
-    }
-    row.on_hover_text(hint.trim());
     let toggle = check.clicked();
-    check.on_hover_text(if t.done {
-        "重新打开"
-    } else {
-        PRIORITY[t.priority]
-    });
     (
         toggle && !t.note && !t.abandoned,
         clicked,

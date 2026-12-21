@@ -124,6 +124,8 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(windows)]
+        self.ensure_startup_maximized(ctx);
         rich_notes::begin_frame(ctx);
         let now = Local::now().naive_local();
         ctx.request_repaint_after(std::time::Duration::from_secs(2));

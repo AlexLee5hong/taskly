@@ -42,7 +42,8 @@ fn main() -> model::Result<()> {
                 "../assets/taskly.png"
             ))?)
             .with_inner_size([1190., 770.])
-            .with_min_inner_size([960., 570.]),
+            .with_min_inner_size([960., 570.])
+            .with_maximized(true),
         ..Default::default()
     };
     eframe::run_native(
@@ -123,6 +124,9 @@ struct App {
     stats_tab: stats::Tab,
     /// 底部短暂提示：文案与出现时刻。
     toast: Option<(String, std::time::Instant)>,
+    /// 启动时窗口最大化校正的截止时刻（见 `ensure_startup_maximized`）。
+    #[cfg(windows)]
+    startup_maximize_until: Option<std::time::Instant>,
 }
 #[cfg(test)]
 fn stamp(d: Option<NaiveDateTime>) -> String {
@@ -199,7 +203,42 @@ impl App {
             show_dates: false,
             stats_tab: Default::default(),
             toast: None,
+            #[cfg(windows)]
+            startup_maximize_until: Some(
+                std::time::Instant::now() + std::time::Duration::from_millis(1500),
+            ),
         }
+    }
+    /// 启动时确保窗口真正最大化。eframe/egui-winit 创建窗口后还会用初始尺寸异步
+    /// SetWindowPos 一次，把刚设置的最大化状态改回普通尺寸（此时窗口仍带
+    /// WS_MAXIMIZE 样式，但实际只有初始大小）。这里在启动后的短时间内逐帧检查
+    /// 窗口外框是否铺满显示器，没有就重新最大化，直到生效。
+    #[cfg(windows)]
+    fn ensure_startup_maximized(&mut self, ctx: &Context) {
+        let Some(until) = self.startup_maximize_until else {
+            return;
+        };
+        if std::time::Instant::now() >= until {
+            self.startup_maximize_until = None;
+            return;
+        }
+        let (outer, monitor, maximized) = ctx.input(|i| {
+            let vp = i.viewport();
+            (vp.outer_rect, vp.monitor_size, vp.maximized)
+        });
+        let full = match (outer, monitor) {
+            (Some(o), Some(m)) if m.x > 0. && m.y > 0. => {
+                o.width() >= m.x * 0.95 && o.height() >= m.y * 0.95
+            }
+            _ => maximized.unwrap_or(false),
+        };
+        if !full {
+            // 先恢复再最大化：窗口可能带着 WS_MAXIMIZE 样式却仍是初始尺寸，
+            // 此时单发最大化命令不会真正改变窗口大小。
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(80));
     }
     fn select(&mut self, id: Id) {
         self.selected = id;

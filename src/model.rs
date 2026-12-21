@@ -308,6 +308,11 @@ impl Task {
     }
 }
 impl Data {
+    /// 已完成列表的展示顺序：置顶在前，其余按完成时间倒序（刚完成的排最上面），
+    /// 没有完成时间的旧数据排在有时刻的任务之后。
+    pub fn sort_done(&self, ids: &mut [Id]) {
+        ids.sort_by_key(|id| done_order_key(self.get(*id).unwrap()));
+    }
     pub fn log(&mut self, mut s: Session) -> Id {
         self.seq += 1;
         s.id = self.seq;
@@ -434,6 +439,10 @@ impl Data {
             }
         }
     }
+}
+/// 已完成任务的排序键：置顶在前，其余按完成时间倒序。
+pub fn done_order_key(t: &Task) -> (bool, std::cmp::Reverse<Option<NaiveDateTime>>) {
+    (!t.pinned, std::cmp::Reverse(t.done_at))
 }
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub fn open(path: &Path) -> Result<(Store, Data)> {

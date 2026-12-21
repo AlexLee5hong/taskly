@@ -582,3 +582,104 @@ fn row_delete_icon_triggers_confirmation() {
     let _ = std::fs::remove_file(path.with_extension("lock"));
     let _ = std::fs::remove_file(path);
 }
+
+/// 已完成列表按完成时间倒序：刚点击完成的任务排在最上面，旧数据无 done_at 垫底。
+#[test]
+fn done_sort_puts_just_completed_first() {
+    let now = at("2026-12-17 10:00");
+    let mut data = Data::default();
+    let a = data.add(Task {
+        title: "A".into(),
+        ..Default::default()
+    });
+    let b = data.add(Task {
+        title: "B".into(),
+        ..Default::default()
+    });
+    let c = data.add(Task {
+        title: "C".into(),
+        ..Default::default()
+    });
+    let legacy = data.add(Task {
+        title: "旧数据".into(),
+        done: true,
+        done_at: None,
+        ..Default::default()
+    });
+    data.toggle(a, now - Duration::minutes(20));
+    data.toggle(b, now - Duration::minutes(10));
+    data.toggle(c, now);
+    let mut ids: Vec<_> = data
+        .tasks
+        .iter()
+        .filter(|t| t.visible(&View::Done, now.date()))
+        .map(|t| t.id)
+        .collect();
+    data.sort_done(&mut ids);
+    assert_eq!(ids, vec![c, b, a, legacy]);
+    // 取消完成后重新完成，也会回到最上面。
+    data.toggle(a, now + Duration::minutes(1));
+    data.toggle(a, now + Duration::minutes(2));
+    let mut ids: Vec<_> = data
+        .tasks
+        .iter()
+        .filter(|t| t.visible(&View::Done, now.date()))
+        .map(|t| t.id)
+        .collect();
+    data.sort_done(&mut ids);
+    assert_eq!(ids.first(), Some(&a));
+}
+
+/// 真正渲染「已完成」页签：刚完成的任务行显示在其它已完成任务之上。
+#[test]
+fn done_view_renders_newest_completion_at_top() {
+    let path = std::env::temp_dir().join(format!(
+        "taskly-doneorder-{}-{}.json",
+        std::process::id(),
+        Local::now().timestamp_nanos_opt().unwrap()
+    ));
+    let (db, mut data) = open(&path).unwrap();
+    let now = at("2026-12-17 10:00");
+    let a = data.add(Task {
+        title: "TaskA".into(),
+        ..Default::default()
+    });
+    let b = data.add(Task {
+        title: "TaskB".into(),
+        ..Default::default()
+    });
+    let c = data.add(Task {
+        title: "TaskC".into(),
+        ..Default::default()
+    });
+    data.toggle(a, now - Duration::minutes(20));
+    data.toggle(b, now - Duration::minutes(10));
+    data.toggle(c, now);
+    let mut app = App::new(db, data);
+    app.view = View::Done;
+    let ctx = Context::default();
+    configure(&ctx);
+    let out = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+            ..Default::default()
+        },
+        |ctx| {
+            CentralPanel::default().show(ctx, |ui| app.center(ui, now));
+        },
+    );
+    let y = |want: &str| {
+        out.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == want => Some(t.pos.y),
+            _ => None,
+        })
+    };
+    let (ya, yb, yc) = match (y("TaskA"), y("TaskB"), y("TaskC")) {
+        (Some(a), Some(b), Some(c)) => (a, b, c),
+        other => panic!("找不到任务行文字位置: {other:?}"),
+    };
+    assert!(yc < yb && yb < ya, "已完成列表应按完成时间倒序: {yc}, {yb}, {ya}");
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}

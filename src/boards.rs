@@ -446,6 +446,41 @@ mod tests {
         t.done = true;
         assert_eq!(classify(&t, now), (1, 5));
     }
+    /// 四象限「已完成」分组：刚点击完成的任务排在最上面，旧数据无 done_at 垫底。
+    #[test]
+    fn matrix_done_group_sorts_newest_first() {
+        let path =
+            std::env::temp_dir().join(format!("taskly-matrix-done-{}.json", std::process::id()));
+        let (db, mut data) = open(&path).unwrap();
+        let now = read_date("2026-12-15 12:00").unwrap();
+        let mut ids = Vec::new();
+        for title in ["A", "B", "C"] {
+            ids.push(data.add(Task {
+                title: title.into(),
+                priority: 3,
+                due: Some(now),
+                ..Default::default()
+            }));
+        }
+        let legacy = data.add(Task {
+            title: "旧数据".into(),
+            priority: 3,
+            due: Some(now),
+            done: true,
+            done_at: None,
+            ..Default::default()
+        });
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        data.toggle(a, now - Duration::minutes(20));
+        data.toggle(b, now - Duration::minutes(10));
+        data.toggle(c, now);
+        let app = App::new(db, data);
+        let buckets = app.matrix_buckets(now);
+        assert_eq!(buckets[0][5], vec![c, b, a, legacy]);
+        drop(app);
+        let _ = std::fs::remove_file(path.with_extension("lock"));
+        let _ = std::fs::remove_file(path);
+    }
     #[test]
     fn render_boards_and_filter_completed() {
         let path = std::env::temp_dir().join(format!("taskly-boards-{}.json", std::process::id()));
@@ -484,6 +519,25 @@ mod tests {
     }
 }
 impl App {
+    /// 把四象限任务分到各象限的日期分组；「已完成」组按完成时间倒序（刚完成的在最上面）。
+    fn matrix_buckets(&self, now: NaiveDateTime) -> [[Vec<Id>; 6]; 4] {
+        let mut buckets: [[Vec<Id>; 6]; 4] = Default::default();
+        let mut tasks: Vec<_> = self
+            .data
+            .tasks
+            .iter()
+            .filter(|t| t.visible(&View::Matrix, now.date()))
+            .collect();
+        tasks.sort_by_key(|t| t.due.or(t.start));
+        for t in tasks {
+            let (q, g) = classify(t, now);
+            buckets[q][g].push(t.id);
+        }
+        for groups in &mut buckets {
+            self.data.sort_done(&mut groups[5]);
+        }
+        buckets
+    }
     pub(super) fn matrix(&mut self, ui: &mut Ui, now: NaiveDateTime) {
         ui.horizontal(|ui| {
             ui.heading("四象限");
@@ -506,18 +560,7 @@ impl App {
                     .on_hover_text("勾选后在各象限顶部显示快捷新增输入框");
             });
         });
-        let mut buckets: [[Vec<Id>; 6]; 4] = Default::default();
-        let mut tasks: Vec<_> = self
-            .data
-            .tasks
-            .iter()
-            .filter(|t| t.visible(&View::Matrix, now.date()))
-            .collect();
-        tasks.sort_by_key(|t| t.due.or(t.start));
-        for t in tasks {
-            let (q, g) = classify(t, now);
-            buckets[q][g].push(t.id);
-        }
+        let buckets = self.matrix_buckets(now);
         let area = ui.available_rect_before_wrap();
         let half = area.size() * 0.5;
         let pointer = ui.ctx().pointer_interact_pos();

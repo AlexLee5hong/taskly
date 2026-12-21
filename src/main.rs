@@ -424,14 +424,17 @@ impl App {
                 self.new.clear();
             }
         }
-        let ids: Vec<_> = self
+        let mut ids: Vec<_> = self
             .data
             .tasks
             .iter()
             .filter(|t| t.visible(&self.view, today))
             .map(|t| t.id)
             .collect();
-        let completed: Vec<_> = self
+        if self.view == View::Done {
+            self.data.sort_done(&mut ids);
+        }
+        let mut completed: Vec<_> = self
             .data
             .tasks
             .iter()
@@ -450,6 +453,7 @@ impl App {
             })
             .map(|t| t.id)
             .collect();
+        self.data.sort_done(&mut completed);
         if ids.is_empty() {
             ui.add_space(54.);
             ui.vertical_centered(|ui| {

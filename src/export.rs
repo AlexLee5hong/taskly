@@ -137,8 +137,12 @@ pub fn table(data: &Data, view: &View, today: NaiveDate) -> Vec<Vec<String>> {
         Vec::new()
     };
     let (mut active, mut completed) = (active, completed);
-    active.sort_by_key(|t| !t.pinned);
-    completed.sort_by_key(|t| !t.pinned);
+    if *view == View::Done {
+        active.sort_by_key(|t| done_order_key(t));
+    } else {
+        active.sort_by_key(|t| !t.pinned);
+    }
+    completed.sort_by_key(|t| done_order_key(t));
     active.into_iter().chain(completed).map(row).collect()
 }
 

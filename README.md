@@ -27,11 +27,23 @@ A local-first desktop task manager built with Rust and eframe/egui — inbox, li
 - **全局搜索**（`Ctrl+K` / `Ctrl+F`）：按「全部 / 待办 / 完成 / 归档」过滤，结果按任务 / 笔记 / 清单 / 标签分组，支持 `↑` `↓` 选择、`Enter` 打开、`Esc` 关闭，命中词高亮。
 - **右键菜单**：日期、优先级、添加 / 关联子任务、移动到清单、标签、开始专注（跳转番茄专注页）、复制任务链接（`taskly://task/ID`）、发送到 WorkBuddy（把任务标题、日期、优先级、清单、标签、子任务和图文描述整理成提示词复制到剪贴板，并打开 WorkBuddy，按 `Ctrl+V` 即可发送）、置顶、转为便签 / 笔记、放弃、删除。
 - **本地优先**：单文件 JSON 存储 + 文件锁保证单实例，写入走「临时文件 + 原子重命名」，强杀进程也不丢数据。
-- **低占用**：release 配置 `opt-level="z"` + LTO + `strip`，可执行文件约 4.7 MB；字体用 mmap 零拷贝共享，截图纹理按帧回收，空闲内存约 96 MB（其中约 80 MB 是 OpenGL 驱动本身）。
+- **低占用**：release 配置 `opt-level="z"` + LTO + `strip`，字体用 mmap 零拷贝共享，截图纹理按帧回收（使用 WGPU + Direct3D 12 渲染）。
 
 ### 截图
 
 > 暂未附截图，欢迎补充到 `docs/` 目录。
+
+### 下载安装
+
+从 [GitHub Releases](https://github.com/AlexLee5hong/taskly/releases) 下载最新发行版（Windows 10 / 11 x64）：
+
+| 版本 | 文件 | 说明 |
+| --- | --- | --- |
+| 绿色版 | `Taskly-<版本>-windows-x64-portable.zip` | 解压后双击 `Taskly.exe`，免安装、无需管理员权限 |
+| 安装版 | `Taskly-<版本>-windows-x64-setup.exe` | 按向导安装到当前用户目录（默认 `%LOCALAPPDATA%\Programs\Taskly`），无需管理员权限 |
+
+- 两个版本共用同一份本地数据（`%LOCALAPPDATA%\Taskly\taskly.json`），卸载安装版不会删除任务数据。
+- 发行包未做商业代码签名，首次运行如遇 SmartScreen 提示，请核对 `SHA256SUMS.txt` 后选择「更多信息 → 仍要运行」。
 
 ### 快速开始
 
@@ -90,8 +102,9 @@ cargo run --release
 | `src/rich_notes.rs` | 图文描述与便签编辑器（链接识别、PNG 图片块、纹理缓存） |
 | `src/desktop_alert.rs` | Windows 原生提醒窗口（独立线程 + Win32 消息循环） |
 | `src/tests.rs` | 视图、重复规则、存储等单元测试 |
+| `packaging/` | Inno Setup 安装包脚本（`Taskly.iss`）、用户说明与一键打包脚本（`build-release.ps1`） |
 
-主要依赖：`eframe` / `egui` 0.31（glow 后端）、`chrono`、`serde` / `serde_json`、`arboard`（剪贴板）、`image`（PNG）、`linkify`、`tyme4rs`（农历 / 节假日）、`memmap2`、`windows-sys`。
+主要依赖：`eframe` / `egui` 0.31（wgpu 后端，Direct3D 12）、`chrono`、`serde` / `serde_json`、`arboard`（剪贴板）、`image`（PNG）、`linkify`、`tyme4rs`（农历 / 节假日）、`memmap2`、`windows-sys`。
 
 ### 测试
 
@@ -99,7 +112,17 @@ cargo run --release
 cargo test
 ```
 
-当前 57 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、四象限拖拽改判与象限内新建任务、收集箱拖拽排序、搜索排序与渲染、右键菜单与发送到 WorkBuddy 的提示词整理、番茄完成与长休息节奏、专注统计与时长格式、专注页渲染与开始按钮、统计页聚合与分页切换渲染、完成时间记录等。
+当前 68 个单元测试全部通过，覆盖周区间与跨天任务、标签过滤、多级任务树删除、提醒触发、重复规则（含农历 / 调休）、存储往返、日历拖拽改期、四象限拖拽改判与象限内新建任务、收集箱拖拽排序、搜索排序与渲染、右键菜单与发送到 WorkBuddy 的提示词整理、番茄完成与长休息节奏、专注统计与时长格式、专注页渲染与开始按钮、统计页聚合与分页切换渲染、完成时间记录等。
+
+### 打包发行版
+
+需要 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（仅安装版需要）。版本号取自 `Cargo.toml`，并与 `packaging/Taskly.iss` 中的 `MyAppVersion` 保持一致：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build-release.ps1
+```
+
+脚本会依次运行测试、构建 release、生成绿色版 zip 与安装版 exe，并在 `dist/v<版本>/` 下生成 `SHA256SUMS.txt`。
 
 ### 开发说明
 
@@ -133,11 +156,22 @@ cargo test
 - **Global search** (`Ctrl+K` / `Ctrl+F`): filters for all / todo / done / archived, grouped results for tasks, notes, lists and tags, keyboard navigation (`↑` `↓`, `Enter`, `Esc`) and match highlighting.
 - **Context menu**: dates, priority, subtasks, move to list, tags, start focusing (opens the pomodoro page), copy task link (`taskly://task/ID`), send to WorkBuddy (formats the title, dates, priority, list, tags, subtasks and rich description as a prompt, copies it to the clipboard and opens WorkBuddy — press `Ctrl+V` to send), pin, convert to note, abandon, delete.
 - **Local-first storage**: a single JSON file guarded by a file lock (single instance), written via temp file + atomic rename, so even a hard kill won't corrupt data.
-- **Small footprint**: release build with `opt-level="z"`, LTO and `strip` produces a ~4.7 MB executable; fonts are memory-mapped with zero copy, screenshot textures are recycled per frame, and idle memory is ~96 MB (about 80 MB of which is the OpenGL driver itself).
+- **Small footprint**: release build with `opt-level="z"`, LTO and `strip`; fonts are memory-mapped with zero copy and screenshot textures are recycled per frame (rendered via WGPU on Direct3D 12).
 
 ### Screenshots
 
 > No screenshots yet — contributions to `docs/` are welcome.
+
+### Download & install
+
+Grab the latest release from [GitHub Releases](https://github.com/AlexLee5hong/taskly/releases) (Windows 10 / 11 x64):
+
+| Edition | File | Notes |
+| --- | --- | --- |
+| Portable | `Taskly-<version>-windows-x64-portable.zip` | Unzip and run `Taskly.exe`; no installation or admin rights |
+| Installer | `Taskly-<version>-windows-x64-setup.exe` | Installs per-user (default `%LOCALAPPDATA%\Programs\Taskly`); no admin rights |
+
+Both editions share `%LOCALAPPDATA%\Taskly\taskly.json`, and uninstalling keeps your task data. Builds are not code-signed: verify `SHA256SUMS.txt` and choose "More info → Run anyway" if SmartScreen warns you.
 
 ### Getting started
 
@@ -196,8 +230,9 @@ Build output: `target/release/taskly.exe`.
 | `src/rich_notes.rs` | Rich description and note editor (links, PNG image blocks, texture cache) |
 | `src/desktop_alert.rs` | Native Windows reminder window (dedicated thread + Win32 message loop) |
 | `src/tests.rs` | Unit tests for views, recurrence and storage |
+| `packaging/` | Inno Setup installer script (`Taskly.iss`), end-user notes and release packaging script (`build-release.ps1`) |
 
-Main dependencies: `eframe` / `egui` 0.31 (glow backend), `chrono`, `serde` / `serde_json`, `arboard` (clipboard), `image` (PNG), `linkify`, `tyme4rs` (lunar calendar / holidays), `memmap2`, `windows-sys`.
+Main dependencies: `eframe` / `egui` 0.31 (wgpu backend, Direct3D 12), `chrono`, `serde` / `serde_json`, `arboard` (clipboard), `image` (PNG), `linkify`, `tyme4rs` (lunar calendar / holidays), `memmap2`, `windows-sys`.
 
 ### Tests
 
@@ -205,7 +240,17 @@ Main dependencies: `eframe` / `egui` 0.31 (glow backend), `chrono`, `serde` / `s
 cargo test
 ```
 
-All 57 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, quadrant drag reassignment and task creation inside a quadrant, inbox drag reordering, search ranking and rendering, the context menu and WorkBuddy prompt formatting, pomodoro completion and the long-rest rhythm, focus stats and duration formatting, focus-page rendering with the start button, statistics aggregation and tab switching / rendering, and completion-time recording.
+All 68 unit tests currently pass, covering week bounds and spanning tasks, tag filtering, multi-level tree removal, reminder triggering, repeat rules (including lunar dates and holiday adjustments), storage round-trips, calendar drag rescheduling, quadrant drag reassignment and task creation inside a quadrant, inbox drag reordering, search ranking and rendering, the context menu and WorkBuddy prompt formatting, pomodoro completion and the long-rest rhythm, focus stats and duration formatting, focus-page rendering with the start button, statistics aggregation and tab switching / rendering, and completion-time recording.
+
+### Packaging a release
+
+Requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (installer only). The version comes from `Cargo.toml` and must match `MyAppVersion` in `packaging/Taskly.iss`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build-release.ps1
+```
+
+The script runs tests, builds the release binary, creates the portable zip and installer, and writes `SHA256SUMS.txt` under `dist/v<version>/`.
 
 ### Development notes
 

@@ -583,6 +583,78 @@ fn row_delete_icon_triggers_confirmation() {
     let _ = std::fs::remove_file(path);
 }
 
+/// 列表里存在「已完成」任务时，活动任务仍应能拖拽调整上下顺序。
+/// 回归：已完成区用 Plain 行渲染，曾把同一帧记录的拖拽状态清掉，导致整个列表拖不动。
+#[test]
+fn center_layout_keeps_drag_with_completed_section() {
+    let path = std::env::temp_dir().join(format!("taskly-completed-{}.json", std::process::id()));
+    let (db, mut data) = open(&path).unwrap();
+    let now = at("2026-12-17 10:00");
+    for title in ["甲", "乙", "丙"] {
+        data.add(Task {
+            title: title.into(),
+            ..Default::default()
+        });
+    }
+    data.add(Task {
+        title: "已办".into(),
+        done: true,
+        done_at: Some(now),
+        ..Default::default()
+    });
+    let mut app = App::new(db, data);
+    app.view = View::Inbox;
+    let ctx = Context::default();
+    configure(&ctx);
+    let titles = |out: &eframe::egui::FullOutput, want: &str| {
+        out.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == want => Some(t.pos.y + t.galley.size().y / 2.),
+            _ => None,
+        })
+    };
+    let mut frame = |events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| app.center(ui, now));
+            },
+        )
+    };
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let out = frame(vec![]);
+    let (first, third) = match (titles(&out, "甲"), titles(&out, "丙")) {
+        (Some(a), Some(c)) => (a, c),
+        other => panic!("找不到行文字位置: {other:?}"),
+    };
+    frame(vec![
+        Event::PointerMoved(pos2(120., third)),
+        press(pos2(120., third), true),
+    ]);
+    frame(vec![Event::PointerMoved(pos2(120., first - 12.))]);
+    frame(vec![press(pos2(120., first - 12.), false)]);
+    assert_eq!(
+        app.data
+            .tasks
+            .iter()
+            .filter(|t| !t.done)
+            .map(|t| t.title.clone())
+            .collect::<Vec<_>>(),
+        vec!["丙", "甲", "乙"]
+    );
+    drop(app);
+    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(path);
+}
+
 /// 已完成列表按完成时间倒序：刚点击完成的任务排在最上面，旧数据无 done_at 垫底。
 #[test]
 fn done_sort_puts_just_completed_first() {

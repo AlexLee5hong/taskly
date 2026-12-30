@@ -31,7 +31,13 @@ fn main() -> model::Result<()> {
             .join("Taskly");
     std::fs::create_dir_all(&dir)?;
     let (db, data) = open(&dir.join("taskly.json"))?;
+    let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup {
+        setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    }
     let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        wgpu_options,
         #[cfg(windows)]
         event_loop_builder: Some(Box::new(|builder| {
             use winit::platform::windows::EventLoopBuilderExtWindows;
@@ -352,6 +358,10 @@ impl App {
             // 离开四象限时丢掉跨帧的拖拽状态，避免回到该视图时残留一个幽灵。
             self.matrix_drag = None;
         }
+        // 只有收集箱和清单支持上下拖拽排序，其它视图丢弃残留的列表拖拽状态。
+        if !matches!(self.view, View::Inbox | View::List(_)) {
+            self.drag = None;
+        }
         match self.view {
             View::Calendar => return self.calendar_view(ui, now),
             View::Matrix => return self.matrix(ui, now),
@@ -558,10 +568,14 @@ impl App {
                 }
             }
         }
-        if mode == RowMode::Sortable && !self.modal_open() {
-            self.reorder(ui, &layout);
-        } else {
-            self.drag = None;
+        // 只有活动任务列表（Sortable）驱动排序拖拽；已完成区等 Plain 行不能清掉
+        // 同一帧里刚记录的拖拽状态，否则有已完成任务时整个列表都拖不动。
+        if mode == RowMode::Sortable {
+            if self.modal_open() {
+                self.drag = None;
+            } else {
+                self.reorder(ui, &layout);
+            }
         }
         layout
     }
